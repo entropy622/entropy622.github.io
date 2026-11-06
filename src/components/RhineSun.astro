@@ -1,0 +1,27 @@
+---
+interface Props { class?: string }
+const { class: className } = Astro.props
+
+// A disc cut by horizontal blinds: solid at the top, the gaps widening toward the bottom.
+const bars: { y: number; h: number }[] = [{ y: 0, h: 104 }]
+let y = 104
+for (let k = 0; y < 200; k++) {
+  const gap = 2.2 + k * 1.35
+  const h = Math.max(1.6, 9 - k * .95)
+  y += gap
+  bars.push({ y, h })
+  y += h
+}
+const clipId = `rl-sun-${Math.random().toString(36).slice(2, 8)}`
+---
+
+<svg class:list={['rhine-sun', className]} viewBox='0 0 200 200' aria-hidden='true' focusable='false'>
+  <clipPath id={clipId}><circle cx='100' cy='100' r='100' /></clipPath>
+  <g clip-path={`url(#${clipId})`} fill='currentColor'>
+    {bars.map((bar) => <rect x='0' y={bar.y.toFixed(2)} width='200' height={bar.h.toFixed(2)} />)}
+  </g>
+</svg>
+
+<style>
+  .rhine-sun { display: block; pointer-events: none; color: var(--rl-accent); }
+</style>

@@ -1,31 +1,46 @@
 ---
 import { Icon } from 'astro-pure/user'
+import RhineMark from '@/components/RhineMark.astro'
 import config from '@/site-config'
 
 const social = config.footer.social || []
 const year = new Date().getFullYear()
+
+// "AENTRO" punched in ITA2 (Baudot–Murray) code, one column per letter, holes 1–5 top to bottom.
+const ITA2: Record<string, string> = { A: '11000', E: '10000', N: '00110', T: '00001', R: '01010', O: '00011' }
+const tape = [...'AENTRO'].map((letter) => ITA2[letter].split('').map((bit) => bit === '1'))
 ---
 
 <footer class='rl-footer'>
-  <div class='rl-rule' aria-hidden='true'></div>
-  <div class='rl-footer-grid' style='margin-top:1.4rem'>
-    <div class='rl-file'>
-      <div>FILE NUMBER: <b>AE-{year}</b></div>
-      <div>CONFIDENTIALITY: <b>PUBLIC</b></div>
-      <div class='rl-file-bars' aria-hidden='true'><span></span><span></span><span></span></div>
+  <div class='rl-footer-tape' aria-hidden='true'>
+    <span>ITA2 · AENTRO</span>
+    <div class='rl-tape'>
+      {tape.map((holes, index) => (
+        <div class:list={['rl-tape-col', { 'is-key': index === 0 }]}>
+          <i class:list={{ on: holes[0] }}></i><i class:list={{ on: holes[1] }}></i>
+          <i class='feed'></i>
+          <i class:list={{ on: holes[2] }}></i><i class:list={{ on: holes[3] }}></i><i class:list={{ on: holes[4] }}></i>
+        </div>
+      ))}
     </div>
-    <div class='rl-footer-mid'>
-      <div>© {year} {config.author} · 回首空城</div>
-      <div aria-hidden='true'>RHINE LAB STYLE · GAME / GRAPHICS / WEB DIVISION</div>
+    <span class='rl-ruler'></span>
+    <span>FILE AE-{year} · CONFIDENTIALITY: PUBLIC</span>
+  </div>
+  <div class='rl-footer-row'>
+    <div class='rl-footer-id'>
+      <RhineMark />
+      <div>
+        <b>AENTRO</b>
+        <small>© {year} {config.author} · 回首空城</small>
+      </div>
     </div>
+    <p class='rl-footer-state'><i class='rl-status' aria-hidden='true'></i>SYSTEM NOMINAL · BUILT WITH ASTRO</p>
     <div class='rl-footer-end'>
       <div class='rl-footer-social'>
         {social.map(({ label, href, icon }) => (
           <a {href} rel='me' aria-label={label} title={label}><Icon name={icon} class='size-4' /></a>
         ))}
       </div>
-      <span class='rl-footer-meta'>POWERED BY ASTRO</span>
-      <span class='rl-barcode' aria-hidden='true'></span>
     </div>
   </div>
 </footer>
