@@ -5,6 +5,18 @@ export const projectTracks = [
     "title": "游戏/图形",
     "projects": [
       {
+        "name": "腾讯游戏客户端实习",
+        "description": "负责 2D 动态立绘工具 Picmotion、Asset Clinic 的 Maya 合规减面插件及资产生产流水线开发。",
+        "year": "2026.09 - 2026.12",
+        "links": [
+          {
+            "type": "site",
+            "href": "/blog/tencent-internship",
+            "label": "阅读实习复盘"
+          }
+        ]
+      },
+      {
         "name":"心象矩阵《纸韵长安》研发实习","description":"担任技术策划与客户端开发，负责卡牌玩法开发和AI工作流提效。",
         "year":"2025.12 - 2026.08","links":[{"type":"site","href":"/blog/paper-changan-internship","label":"阅读实习复盘"}]},
       {
