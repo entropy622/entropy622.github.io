@@ -2,25 +2,34 @@
 interface Props { title: string; label: string; number: string; description?: string }
 const { title, label, number, description } = Astro.props
 ---
-<header class='directory-heading'>
-  <div class='directory-heading-main'>
-    <a class='directory-back' href='/'>← INDEX <span aria-hidden='true'>/ {number}</span></a>
+<header class="directory-heading">
+  <div class="directory-heading-main">
+    <a class="directory-back" href="/">← ARCHIVE <span>/　SECTION　{number}</span></a>
     <h1>
-      <span class='directory-label rl-display'>{label}</span>
-      <span class='rl-plate directory-title-cn'>{title}</span>
+      <span class="directory-label">{label}</span>
+      <span class="directory-title-cn">{title}</span>
     </h1>
-    {description && <p class='directory-desc'>{description}</p>}
+    {description && <p class="directory-desc">{description}</p>}
   </div>
-  <div class='directory-heading-art' aria-hidden='true'>
-    <svg viewBox='0 0 200 200' fill='none'>
-      <circle cx='100' cy='100' r='94' stroke='var(--rl-line-strong)' stroke-width='6' stroke-dasharray='1 8.844' />
-      <circle cx='100' cy='100' r='94' stroke='var(--rl-ink)' stroke-width='10' stroke-dasharray='1.5 147.15' transform='rotate(-90 100 100)' />
-      <circle cx='100' cy='100' r='78' stroke='var(--rl-line-strong)' />
-      <circle cx='100' cy='100' r='78' stroke='var(--rl-accent)' stroke-width='3' stroke-dasharray='70 420' transform='rotate(-120 100 100)' />
-      <circle cx='100' cy='100' r='60' stroke='var(--rl-line)' stroke-dasharray='2 5' />
-    </svg>
-    <span class='directory-number'>{number}</span>
-    <span class='directory-file'>FILE · RL-{label.slice(0, 3)}-{number}</span>
+  <div class="directory-heading-art" aria-hidden="true">
+    <div class="directory-film">
+      <span>RHINE LAB, LLC.<br/><b>NO.0{number}</b></span>
+      <svg viewBox="0 0 300 180" fill="none">
+        <g stroke="currentColor">
+          <path d="M6 7H177L184 12H220L227 7H294V173H6Z" opacity=".28"/>
+          <path d="M86 57L180 30A37 37 0 0 1 212 96L133 147A52 52 0 1 1 86 57" stroke-width="2" opacity=".5"/>
+          {[ [100,105,51], [191,65,36] ].map(([x,y,r]) =>
+            <g transform={`translate(${x} ${y})`}>
+              <circle r={r} stroke-width="5" opacity=".25"/>
+              <circle r={r-5} stroke-width="2"/>
+              <circle r={r-12} stroke="var(--rl-accent)" stroke-width="6" opacity=".7"/>
+              <circle r={r-17} />
+            </g>)}
+          <path d="M186 142h83m-86 5h84m-86 5h84" opacity=".45"/>
+          <circle cx="284" cy="16" r="3"/><circle cx="16" cy="164" r="3"/>
+        </g>
+      </svg>
+    </div>
   </div>
 </header>
-<div class='rl-rule directory-rule' aria-hidden='true'></div>
+<div class="directory-rule" aria-hidden="true"></div>

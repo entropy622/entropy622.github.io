@@ -1,7 +1,7 @@
 ---
 import config from 'virtual:config'
 
-import RhineMark from '../../../../src/components/RhineMark.astro'
+const isHome = Astro.url.pathname === '/'
 import { Icon } from '../user'
 ---
 
@@ -9,7 +9,7 @@ import { Icon } from '../user'
   class='group sticky top-4 z-50 max-md:z-30 mb-12 flex items-center justify-between rounded-xl border border-transparent max-sm:py-1 sm:rounded-2xl'
 >
   <a class='rl-brand z-30' href='/' aria-label='Aentro Personal Blog'>
-    <RhineMark /><b>AENTRO</b><span aria-hidden='true'>PERSONAL<br />ARCHIVE</span>
+    <b>RHINE LAB</b><small>SYNTHESIZE INFORMATION</small><span>ANALYSIS <strong>OS</strong></span>
   </a>
 
   <div class='flex items-center gap-x-2'>
@@ -25,7 +25,7 @@ import { Icon } from '../user'
               href={item.link}
               aria-current={Astro.url.pathname.replace(/\/$/, '') === item.link.replace(/\/$/, '') ? 'page' : undefined}
               class='w-full flex-none grow py-2 text-right font-medium transition-none hover:text-primary sm:w-fit sm:px-3'
-              aria-label='Nav menu item'
+              title={['文章', '作品', '友链', '关于我'][index]}
               data-astro-prefetch
             >
               <span class='nav-index' aria-hidden='true'>{String(index + 1).padStart(2, '0')}</span>{item.title}
@@ -38,6 +38,12 @@ import { Icon } from '../user'
 
     {/* buttons */}
     <div class='z-30 flex gap-x-4 group-[.not-top]:gap-x-2' style='transition:gap 0.3s'>
+      <button class="head-action" type="button" data-search aria-label="检索档案" title="检索档案  /">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="14" cy="10" r="7"/><path d="m9 15-7 7"/></svg>
+      </button>
+      {isHome && <button class="head-action" type="button" data-terminal aria-controls="rt-body" aria-expanded="false" aria-label="档案终端" title="档案终端  &#96;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 5 7 7-7 7M12 19h10"/></svg>
+      </button>}
       <button
         id='toggleDarkMode'
         class='group/dark box-content size-5 rounded-md border p-1.5 transition-colors hover:bg-border sm:group-[.not-top]:rounded-xl'
@@ -48,7 +54,7 @@ import { Icon } from '../user'
         <Icon class='dark hidden size-5 group-hover/dark:text-primary' name='moon' />
       </button>
       <button
-        id='toggleMenu'
+        id='toggleMenu' aria-expanded='false' aria-controls='headerExpandContent'
         class='rounded-md border p-1.5 transition-colors hover:bg-border sm:hidden sm:group-[.not-top]:rounded-xl'
       >
         <span class='sr-only'>Menu</span>
@@ -93,8 +99,20 @@ import { Icon } from '../user'
       })
 
       // Menu
-      this.querySelector('#toggleMenu')?.addEventListener('click', () => {
-        this.classList.toggle('expanded')
+      const toggle = this.querySelector('#toggleMenu')
+      const setMenu = (open: boolean) => {
+        this.classList.toggle('expanded', open)
+        toggle?.setAttribute('aria-expanded', String(open))
+      }
+      toggle?.addEventListener('click', () => setMenu(!this.classList.contains('expanded')))
+      document.addEventListener('click', event => {
+        if (!(event.target as Element).closest('#toggleMenu')) setMenu(false)
+      })
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && this.classList.contains('expanded')) {
+          setMenu(false)
+          this.querySelector<HTMLElement>('#toggleMenu')?.focus()
+        }
       })
     }
   }
@@ -125,7 +143,7 @@ import { Icon } from '../user'
         rgba(39, 39, 42, 0.08) 0px 4px 6px -4px;
     }
     &[data-show='false']:not(.expanded) {
-      transform: translateY(-5rem);
+      transform: translateY(calc(-100% - 2rem));
     }
   }
   @media (min-width: 800px) {
@@ -138,8 +156,9 @@ import { Icon } from '../user'
   }
 
   /* header menu */
-  @media (max-width: 640px) {
+  @media (max-width: 639px) {
     #headerExpandContent {
+      top: 4.65rem;
       grid-template-rows: 0fr;
       transition:
         opacity 0.3s,
@@ -163,7 +182,7 @@ import { Icon } from '../user'
       box-sizing: content-box;
       content: '';
       position: absolute;
-      inset-inline: calc(-1rem - 1px);
+      inset-inline: -1rem;
       bottom: 0;
       top: -5rem;
       z-index: -1;
@@ -172,7 +191,7 @@ import { Icon } from '../user'
       opacity: 0;
       border-bottom: 1px solid transparent;
     }
-    header-component:not(.not-top) #headerExpandContent::after {
+    header-component.expanded:not(.not-top) #headerExpandContent::after {
       visibility: visible;
       bottom: -1rem;
       opacity: 1;

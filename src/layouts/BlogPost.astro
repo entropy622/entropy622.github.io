@@ -12,6 +12,7 @@ import { MediumZoom } from 'astro-pure/advanced'
 import { ArticleBottom, Hero, TOC } from 'astro-pure/components/pages'
 import PageLayout from '@/layouts/ContentLayout.astro'
 import Copyright from '@/components/Copyright.astro'
+import { archiveRecords } from '@/utils/archive'
 
 interface Props {
   post: CollectionEntry<'blog'>
@@ -37,6 +38,7 @@ const socialImage =
       ? String(heroSource.src)
       : config.socialCard
 const articleDate = updatedDate?.toISOString() ?? publishDate.toISOString()
+const file = archiveRecords(posts).find(entry => entry.href === '/blog/' + id)
 const primaryColor = data.heroImage?.color ?? 'hsl(var(--primary) / var(--un-text-opacity))'
 ---
 
@@ -47,9 +49,15 @@ const primaryColor = data.heroImage?.color ?? 'hsl(var(--primary) / var(--un-tex
 >
   {!!headings.length && <TOC {headings} slot='sidebar' />}
 
-  <Hero {data} {remarkPluginFrontmatter} slot='header'>
-    <Fragment slot='description'></Fragment>
-  </Hero>
+  <Fragment slot="header">
+    <div class="file-strip">
+      <span>RHINE LAB　 /　 RESEARCH ARCHIVE</span>
+      {file && <b>FILE　{file.code}</b>}
+    </div>
+    <Hero {data} {remarkPluginFrontmatter}>
+      <Fragment slot='description'></Fragment>
+    </Hero>
+  </Fragment>
 
   <slot />
 

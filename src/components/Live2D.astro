@@ -82,8 +82,16 @@
         .catch((error) => console.warn('[Live2D] disabled:', error))
     }
 
-    // Parsing the Cubism runtime stalls the exit frames, so wait until the opening is gone.
-    if (document.getElementById('opening-sequence')) {
+    // Do not compete with the 3D archive for a second WebGL context on entry.
+    const feed = document.querySelector('.vault-feed')
+    if (feed) {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting || entry.intersectionRect.height === 0) return
+        observer.disconnect()
+        boot()
+      }, { threshold: [0, 0.01] })
+      observer.observe(feed)
+    } else if (document.getElementById('opening-sequence')) {
       document.addEventListener('aentro-opening-done', () => window.setTimeout(boot, 700), { once: true })
     } else window.setTimeout(boot, 1500)
   }

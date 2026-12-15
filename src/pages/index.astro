@@ -1,151 +1,87 @@
 ---
-import { Image } from 'astro:assets'
 import { getBlogCollection } from 'astro-pure/server'
-import avatarImage from '@/assets/avatar.png'
-import RhineTerminal from '@/components/home/RhineTerminal.astro'
-import RhineOrbit from '@/components/RhineOrbit.astro'
+import ArchiveStage from '@/components/home/ArchiveStage.astro'
 import PageLayout from '@/layouts/BaseLayout.astro'
-import { projectTracks } from '@/data/projects'
+import { archiveRecords, divisions } from '@/utils/archive'
 import { profile } from '@/data/profile'
-import { postKind, sortPublicPosts, type PostKind } from '@/utils/blog'
 import '@/assets/styles/home-dossier.css'
 
-const posts = sortPublicPosts(await getBlogCollection())
-const postDate = (post: (typeof posts)[number]) => post.data.updatedDate ?? post.data.publishDate
-const pad = (n: number) => String(n).padStart(2, '0')
-const dateLabel = (date: Date) => `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`
-const byKind = (kind: PostKind) => posts.filter((post) => postKind(post) === kind)
-const postEntries = (kind: PostKind) =>
-  byKind(kind).slice(0, 4).map((post) => ({ href: `/blog/${post.id}`, title: post.data.title, meta: dateLabel(postDate(post)) }))
-const projects = projectTracks.flatMap((track) => track.projects.map((project) => ({ ...project, track: track.title })))
-
-const divisions = [
-  {
-    kind: 'tech', code: 'DIV-01', en: 'Tech Notes', cn: '技术笔记', unit: '篇', href: '/blog/category/tech', more: '全部文章',
-    count: byKind('tech').length, entries: postEntries('tech')
-  },
-  {
-    kind: 'daily', code: 'DIV-02', en: 'Daily Log', cn: '日常', unit: '篇', href: '/blog/category/daily', more: '全部文章',
-    count: byKind('daily').length, entries: postEntries('daily')
-  },
-  {
-    kind: 'works', code: 'DIV-03', en: 'Works', cn: '作品', unit: '项', href: '/projects', more: '全部项目',
-    count: projects.length,
-    entries: projects.slice(0, 4).map((project) => ({ href: project.links[0]?.href, title: project.name, meta: project.track }))
-  }
-]
-
-const featured = [
-  { title: 'Blender Copilot', stack: 'Blender / Python / LLM', href: 'https://github.com/entropy622/blender_copilot', kind: 'copilot', medium: 'GENERATIVE TOOLS' },
-  { title: 'Unity 卡通渲染', stack: 'URP / HLSL / SDF', href: 'https://github.com/entropy622/Unity-URP-Shader-For-Starrail-Characters', kind: 'shader', medium: 'REAL-TIME GRAPHICS' }
-]
+const files = archiveRecords(await getBlogCollection())
+const recent = files.filter(f => f.section !== 2).slice(0, 6)
+const works = files.filter(f => f.section === 2)
 ---
-
 <PageLayout meta={{ title: '首页' }}>
-  <main class='rl-home'>
-    <section class='rl-hero animate' aria-labelledby='home-title'>
-      <div class='rl-hero-top' aria-hidden='true'>
-        <span class='rl-kicker'>Rhine Lab · Personal Archive</span>
-        <span class='rl-hero-file'>FILE AE-{new Date().getFullYear()} <i></i> ACCESS LEVEL PUBLIC</span>
-      </div>
-
-      <div class='rl-hero-body'>
-        <div class='rl-hero-text'>
-          <h1 id='home-title' class='rl-hero-title'><span class='rl-display'>Aentro</span><i aria-hidden='true'></i><span class='sr-only'> 个人博客</span></h1>
-          <p class='rl-hero-name'><span class='rl-plate'>{profile.alias}</span><span>{profile.focus}</span></p>
-          <p class='rl-hero-bio'>{profile.bio}</p>
-          <div class='rl-hero-actions'>
-            <a href='/blog' class='rl-btn is-solid'>阅读文章 <span aria-hidden='true'>→</span></a>
-            <a href='/projects' class='rl-btn'>查看作品 <span aria-hidden='true'>↗</span></a>
-          </div>
+  <main>
+    <ArchiveStage {files} />
+    <div class="vault-feed">
+      <section id="latest">
+        <header>
+          <div><small>01　/　Recent records</small><h2>最新文章</h2></div>
+          <a href="/blog">全部文章　→</a>
+        </header>
+        <div class="feed-grid">
+          <ol>
+            {recent.map(file => <li><a href={file.href}>
+              <span>{file.meta}</span><span>{divisions[file.section].label}</span>
+              <b>{file.title}</b><i aria-hidden="true">↗</i>
+            </a></li>)}
+          </ol>
+          <aside>
+            <small>Author / Profile</small>
+            <h3>{profile.name} <span>{profile.alias}</span></h3>
+            <p>{profile.bio}</p>
+            <a href="/about">个人档案　→</a>
+            <nav aria-label="按分区浏览">
+              <a href="/archive">博客档案库<span>Analysis OS　↗</span></a>
+              <a href="/archive/rhine">莱茵生命原版档案<span>Rhine Lab　↗</span></a>
+              {divisions.map((d,i) => <a href={d.href}>{d.label}<span>{String(files.filter(f => f.section === i).length).padStart(2,'0')}</span></a>)}
+            </nav>
+          </aside>
         </div>
-
-        <figure class='rl-lens'>
-          <RhineOrbit class='rl-lens-orbit' />
-          <div class='rl-lens-frame'><Image src={avatarImage} alt='Aentro 的头像' width={256} height={256} loading='eager' /></div>
-        </figure>
-      </div>
-
-    </section>
-
-    <section class='rl-term-wrap animate' aria-label='交互式终端'>
-      <RhineTerminal />
-    </section>
-
-    <section class='rl-section' aria-labelledby='index-title'>
-      <header class='rl-section-head'>
-        <div>
-          <p class='rl-kicker'>01 / Archive Index</p>
-          <h2 id='index-title'>档案索引<span aria-hidden='true'>.</span></h2>
+      </section>
+      <section>
+        <header>
+          <div><small>02　/　Selected works</small><h2>作品选集</h2></div>
+          <a href="/projects">全部作品　→</a>
+        </header>
+        <div class="feed-projects">
+          {works.filter(f => /Blender Copilot|Unity 仿|EntroRenderer/.test(f.title)).map(f =>
+            <a href={f.href}>
+              <small>{f.code}　 /　{f.meta}　↗</small>
+              <h3>{f.title}</h3>
+              <p>{f.keywords}</p>
+            </a>)}
         </div>
-        <p class='rl-section-note'>技术笔记、日常与作品，<br />按分区归档。</p>
-      </header>
-      <div class='rl-divisions'>
-        {divisions.map((division) => (
-          <article class:list={['rl-division', `is-${division.kind}`]}>
-            <header class='rl-division-head'>
-              <span>{division.code}</span>
-              <span class='rl-division-tab'>{division.cn}</span>
-            </header>
-            <div class='rl-division-title'>
-              <h3 class='rl-display'>{division.en}</h3>
-              <p><b>{pad(division.count)}</b>{division.unit}</p>
-            </div>
-            <ol>
-              {division.entries.map((entry) => (
-                <li>
-                  <a href={entry.href}>
-                    <span class='rl-division-meta'>{entry.meta}</span>
-                    <span class='rl-division-name'>{entry.title}</span>
-                  </a>
-                </li>
-              ))}
-            </ol>
-            <a class='rl-division-more' href={division.href}>{division.more} <span aria-hidden='true'>→</span></a>
-          </article>
-        ))}
-      </div>
-    </section>
-
-    <section class='rl-section' aria-labelledby='work-title'>
-      <header class='rl-section-head'>
-        <div>
-          <p class='rl-kicker'>02 / Selected Works</p>
-          <h2 id='work-title'>从想法到实现<span aria-hidden='true'>.</span></h2>
-        </div>
-        <a href='/projects' class='rl-more'>全部项目 <span aria-hidden='true'>↗</span></a>
-      </header>
-      <div class='rl-works'>
-        {featured.map((project, index) => (
-          <a href={project.href} class:list={['rl-work', project.kind]}>
-            <div class='rl-work-art' aria-hidden='true'>
-              <span class='rl-work-index'>PANEL-0{index + 1}</span>
-              <span class='rl-work-medium'>{project.medium}</span>
-              {project.kind === 'copilot' ? (
-                <svg viewBox='0 0 420 220' fill='none'>
-                  <g stroke='currentColor' stroke-width='1.2'>
-                    <path d='M210 28 296 76V158L210 206 124 158V76ZM124 76 210 125 296 76M210 125V206' />
-                    <path d='M167 52 253 101V182M253 52 167 101V182M124 117 210 166 296 117' opacity='.35' />
-                    <circle cx='210' cy='117' r='99' stroke-dasharray='2 7' opacity='.5' />
-                  </g>
-                  <rect x='205' y='120' width='10' height='10' fill='var(--rl-accent)' />
-                </svg>
-              ) : (
-                <svg viewBox='0 0 420 220' fill='none'>
-                  <circle cx='210' cy='110' r='86' stroke='currentColor' stroke-width='1.2' />
-                  <path d='M210 24A86 86 0 0 1 210 196C255 154 255 66 210 24Z' fill='currentColor' opacity='.85' />
-                  <path d='M210 24C165 66 165 154 210 196' stroke='currentColor' />
-                  <ellipse cx='210' cy='110' rx='120' ry='31' stroke='var(--rl-accent)' stroke-width='1.4' transform='rotate(-28 210 110)' />
-                </svg>
-              )}
-            </div>
-            <div class='rl-work-caption'>
-              <div><h3>{project.title}</h3><p>{project.stack}</p></div>
-              <span class='rl-work-arrow' aria-hidden='true'>↗</span>
-            </div>
-          </a>
-        ))}
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 </PageLayout>
+<style>
+  section { padding-block: clamp(3.5rem, 7vw, 7rem) 1rem; scroll-margin-top: 3.5rem; }
+  header, nav a { display: flex; justify-content: space-between; align-items: end; }
+  header { padding-bottom: 1.5rem; border-bottom: 2px solid; }
+  small, ol span, nav span { font: 560 .7rem/1.6 var(--rl-sans); letter-spacing: .08em; text-transform: uppercase; }
+  h2 { margin-top: .6rem; font-size: clamp(1.8rem,3vw,2.75rem); line-height: 1.2; }
+  .feed-grid { display:grid; grid-template-columns: 2.5fr 1fr; gap: 6%; }
+  li a { display:grid; grid-template-columns: 6rem 4rem 1fr auto; gap: .8rem; align-items: center; padding: 1.55rem 0; border-bottom: 1px solid var(--rl-line-strong); }
+  b { font-weight: 630; line-height: 1.65; }
+  i { font-style: normal; }
+  a:hover { color: var(--rl-accent-ink); }
+  header a, aside a { font-size: .84rem; font-weight: 560; }
+  aside { padding: 2rem 0; }
+  h3 { font-size: 1.25rem; font-weight: 780; margin: .85rem 0; }
+  h3 span { font-weight: 460; font-size:.85rem; }
+  p { font-size: .88rem; line-height: 1.9; color: hsl(var(--muted-foreground)); margin-bottom: .85rem; }
+  nav { margin-top: 1.8rem; }
+  nav a { border-top: 1px solid var(--rl-line-strong); padding: .7rem 0; }
+  .feed-projects { display:grid; grid-template-columns: repeat(3,1fr); gap: 1px; background: var(--rl-line); }
+  .feed-projects a { background: var(--rl-paper); padding: 2rem 1.4rem; }
+  .feed-projects a:hover { background:var(--rl-sheet); }
+  @media(max-width: 820px) {
+    .feed-grid,.feed-projects { grid-template-columns: 1fr; gap: 0; }
+    .feed-projects a { padding: 1.5rem 0; border-bottom: 1px solid var(--rl-line); }
+    li a { grid-template-columns: auto 1fr auto; padding: 1.15rem 0; }
+    li b { grid-area: 2 / 1 / 3 / 3; }
+    li i { grid-area: 1 / 3 / 3 / 4; }
+  }
+</style>

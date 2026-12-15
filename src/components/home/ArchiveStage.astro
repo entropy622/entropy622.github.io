@@ -1,0 +1,56 @@
+---
+import { divisions, type ArchiveRecord } from '@/utils/archive'
+import RhineTerminal from './RhineTerminal.astro'
+interface Props { files: ArchiveRecord[] }
+const {files} = Astro.props
+const first = files[0]
+const count = files.filter(f => f.section === first.section).length
+---
+<section class="vault has-os" aria-label="三维档案库" data-code={first.code}>
+  <iframe data-archive-frame src="/archive?scene=archive" title="莱茵生命档案库 · ANALYSIS OS" allowfullscreen></iframe>
+  <div class="vault-fallback" hidden>
+  <canvas aria-hidden="true"></canvas>
+  <div class="vault-optics" aria-hidden="true"></div>
+  <div class="vault-markers" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="vault-file" aria-live="polite" aria-atomic="true">
+    <p class="vault-series"><span>Internal database</span> / <span data-section>{divisions[first.section].label}</span></p>
+    <a href={first.href} class="vault-read">
+      <strong>FILE NUMBER<i>:</i> <span data-code>{first.code}</span></strong>
+      <div class="vault-info">
+        <h1>{first.title}</h1>
+        <span data-meta>{first.meta}</span>
+      </div>
+      <span class="vault-access"><span data-action>阅读文章</span> <small>Access file</small> <b>⟶</b></span>
+    </a>
+  </div>
+  <div class="vault-controls">
+    <div class="vault-counter">
+      <span>Archive / Select</span>
+      <div><b data-current>01</b> / <span data-total>{String(count).padStart(2,'0')}</span></div>
+    </div>
+    <div class="vault-steps">
+      <button data-step="-1" aria-label="上一份档案">←</button>
+      <div class="vault-ticks" aria-hidden="true"></div>
+      <button data-step="1" aria-label="下一份档案">→</button>
+    </div>
+    <div class="vault-divisions" role="group" aria-label="档案分区">
+      {divisions.map((d,i) => files.some(f => f.section === i) &&
+        <button data-label={d.label} data-lane={i} aria-pressed={first.section === i}>
+          <small>0{i+1} / {d.title}</small>{d.label}
+        </button>)}
+    </div>
+    <a class="vault-scroll" href="#latest">浏览全部 <b>↓</b></a>
+  </div>
+  <div class="vault-footer">
+    <span><i></i> AENTRO　 /　回首空城</span>
+    <span class="vault-keys">← →　切换档案　　 ↑ ↓　切换分区　　 ENTER　读取</span>
+    <span>Powered by <b>Rhine Lab</b></span>
+  </div>
+  </div>
+  <div class="vault-term"><RhineTerminal /></div>
+</section>
+
+<script>
+  import { mountArchive } from './archive-host'
+  mountArchive(document.querySelector<HTMLElement>('.vault')!)
+</script>

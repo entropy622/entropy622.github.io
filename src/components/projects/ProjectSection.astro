@@ -5,6 +5,7 @@ import { Image } from 'astro:assets'
 import type { IconsType } from 'astro-pure/types'
 import { Icon } from 'astro-pure/user'
 import { cn } from 'astro-pure/utils'
+import { fileCode } from '@/utils/archive'
 
 interface Project {
   image?: string
@@ -22,8 +23,9 @@ interface Project {
 interface Props {
   class?: string
   projects: Project[]
+  offset?: number
 }
-const { class: className, projects, ...props } = Astro.props
+const { class: className, projects, offset = 0, ...props } = Astro.props
 const images = import.meta.glob<{ default: ImageMetadata }>(
   '/src/assets/projects/*.{jpeg,jpg,png,gif,avif.webp,webp}'
 )
@@ -80,7 +82,7 @@ const projectIconSet: Record<string, IconsType> = {
                 project.cover && 'pt-3'
               )}
             >
-              <span class='project-sequence' aria-hidden='true'>{String(index + 1).padStart(2, '0')} / PROJECT</span>
+              <span class='project-sequence' aria-hidden='true'>{fileCode(2, offset + index + 1)} / PROJECT</span>
               <div class='flex flex-wrap items-baseline justify-between gap-x-2'>
               <a
                 class='font-medium text-foreground no-underline transition-colors'

@@ -1,23 +1,68 @@
 ---
+import { Image } from 'astro:assets'
 import { Icon } from 'astro-pure/user'
-import PageLayout from '@/layouts/DirectoryLayout.astro'
+import PageLayout from '@/layouts/BaseLayout.astro'
+import RhineMark from '@/components/RhineMark.astro'
+import avatar from '@/assets/avatar.png'
 import { profile } from '@/data/profile'
-
-const headings = [
-  { depth: 2, slug: 'contact', text: '找到我' }
-]
 ---
-
-<PageLayout title='关于我' label='ABOUT' number='04' description={`${profile.alias} / ${profile.name}`} metaDescription={profile.bio} {headings}>
-  <p class='lead'>{profile.bio}</p>
-
-  <h2 id='contact'>找到我</h2>
-  <div class='about-social'>
-    {profile.social.map(({ icon, label, href }) => (
-      <a class='rl-btn' href={href} target='_blank' rel='noreferrer'>
-        <span class='about-social-label'><Icon name={icon} class='size-5' />{label}</span>
-        <span aria-hidden='true'>↗</span>
-      </a>
-    ))}
-  </div>
+<PageLayout meta={{ title: '关于我', description: profile.bio }}>
+  <main class="personal">
+    <a href="/" class="go-index">← ARCHIVE　 /　 04　 PERSONAL FILE</a>
+    <section>
+      <div class="id-photo">
+        <Image src={avatar} alt="Aentro 的头像" width={480} height={480} />
+        <small>PERSONAL INFORMATION　 /　 004</small>
+      </div>
+      <div class="info">
+        <small class="rl-plate">AUTHOR　/　关于我</small>
+        <h1>{profile.name}</h1>
+        <div class="name"><b>{profile.alias}</b><RhineMark /></div>
+        <div class="profile">
+          <small>PROFILE</small>
+          <p>{profile.education}</p>
+          <p>{profile.focus}</p>
+        </div>
+        <h2 id="contact">找到我</h2>
+        <div class="social">
+          {profile.social.map(({ icon, label, href }) => (
+            <a href={href} target="_blank" rel="noreferrer">
+              <Icon name={icon} class="size-5" />{label}<span aria-hidden="true">↗</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+  </main>
 </PageLayout>
+<style>
+  .personal { padding: 1rem 0 4rem; }
+  .go-index, small { font-size: .7rem; font-weight: 620; letter-spacing: .065em; }
+  section { display: grid; grid-template-columns: 47% minmax(0,1fr); align-items: center; margin-top: 3rem; isolation: isolate; }
+  .id-photo { background: var(--rl-sheet); position: relative; transform: rotate(-3deg); margin: 1.5rem; padding: .65rem; box-shadow: 5px 14px 34px #42352220; }
+  .id-photo::before,.id-photo::after { content:''; position:absolute; inset:-1rem; border: 1px solid var(--rl-line-strong); z-index: -1; }
+  .id-photo::before { inset: -2rem; background: var(--rl-glass); transform: rotate(6deg); }
+  .id-photo::after { transform: rotate(1deg); }
+  .id-photo img { width: 100%; height: auto; }
+  .id-photo small { display:block; text-align: right; margin: .8rem .5rem .15rem; font-size:.56rem; }
+  .info { position: relative; padding: 1.8rem 0; margin-left: -1.5rem; }
+  .info::before { content:'INFO'; font: 880 clamp(5rem,11vw,10rem)/1 var(--rl-sans); position:absolute; right: 0; top: -1.6rem; color: var(--rl-line); z-index:-1; }
+  h1 { margin: .5rem 0 0 -2rem; padding: .15em .4em; font-size: clamp(3rem,6.6vw,5.5rem); font-weight: 400; line-height:1; text-transform: uppercase; background: var(--rl-ink); color:var(--rl-sheet); }
+  .name { padding: .8rem 1.5rem; background:var(--rl-sheet); display:flex; align-items:center; justify-content: space-between; font-size:1.3rem; }
+  .name :global(svg) { width: 4rem; color:var(--rl-accent); }
+  .profile, h2, .social { margin: 1.8rem 0 0 4rem; }
+  .profile small { display: block; padding-bottom:.4rem; border-bottom: 1px solid; }
+  p { margin-top: 1rem; line-height:1.75; font-size:.98rem; }
+  h2 { font-weight: 650; }
+  .social { display:flex; gap:1.75rem; margin-top: .55rem; }
+  .social a { display:flex; gap: .45rem; align-items:center; padding: .6rem 0; border-bottom: 1px solid; font-size:.9rem; }
+  @media(max-width:720px) {
+    section { display:block; }
+    .id-photo { width: min(65vw,18rem); margin-left: 2rem; }
+    .id-photo small { display: none; }
+    .info::before { display: none; }
+    .info { margin: -4rem 0 0 1.5rem; padding: 0; }
+    h1 { margin-left: -1rem; }
+    .profile, h2, .social { margin-left: 0; }
+  }
+</style>

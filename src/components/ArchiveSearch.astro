@@ -1,0 +1,92 @@
+---
+import { getBlogCollection } from 'astro-pure/server'
+import { archiveRecords } from '@/utils/archive'
+const records = archiveRecords(await getBlogCollection())
+---
+
+<dialog id="archive-search" aria-labelledby="search-heading">
+  <div class="as-head">
+    <strong id="search-heading">ARCHIVE INDEX</strong>
+    <button type="button" aria-label="关闭检索">ESC　×</button>
+  </div>
+  <input type="search" aria-label="检索文章和作品" autofocus placeholder="输入标题、关键词、标签或档案编号" />
+  <p role="status"></p>
+  <div class="as-results"></div>
+</dialog>
+<script is:inline type="application/json" id="archive-data" set:html={JSON.stringify(records).replace(/</g, '\\u003c')} />
+<script>
+  import { files, searchFiles } from '@/utils/archive-client'
+  const panel = document.querySelector<HTMLDialogElement>('#archive-search')!
+  const input = panel.querySelector('input')!
+  const results = panel.querySelector<HTMLElement>('.as-results')!
+  const status = panel.querySelector('p')!
+  const refresh = () => {
+    const matches = input.value.trim() ? searchFiles(input.value) : files
+    status.textContent = matches.length ? `${matches.length} 份档案` : '没有匹配的档案，试试其他关键词。'
+    results.replaceChildren(...matches.map(file => {
+      const a = document.createElement('a')
+      a.href = file.href
+      const code = document.createElement('small')
+      code.textContent = file.code
+      const meta = document.createElement('small')
+      meta.textContent = file.meta
+      a.append(code, file.title, meta)
+      return a
+    }))
+    results.scrollTop = 0
+  }
+  const open = () => {
+    refresh()
+    panel.showModal()
+    input.select()
+  }
+  input.addEventListener('input', refresh)
+  panel.querySelector('button')!.addEventListener('click', () => panel.close())
+  panel.addEventListener('click', event => {
+    if ((event.target as Element).closest('a')) panel.close()
+    const { left, right, top, bottom } = panel.getBoundingClientRect()
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) panel.close()
+  })
+  document.querySelectorAll('[data-search]').forEach(b => b.addEventListener('click', open))
+  document.addEventListener('keydown', e => {
+    if (e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+    if (panel.open) {
+      const active = document.activeElement
+      if (e.key === 'Enter' && active === input) results.querySelector('a')?.click()
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const next = e.key === 'ArrowDown'
+          ? (active === input ? results.firstElementChild : active?.nextElementSibling)
+          : active?.previousElementSibling
+        if (next instanceof HTMLAnchorElement) next.focus()
+        else if (e.key === 'ArrowUp') input.focus()
+      }
+      return
+    }
+    if (e.key === '/' && !(e.target as Element).closest('input, textarea, [contenteditable]')) {
+      e.preventDefault()
+      open()
+    }
+  })
+</script>
+
+<style>
+  #archive-search {
+    background: var(--rl-sheet); color: var(--rl-ink); width: min(42rem, 94vw); margin: auto;
+    padding: clamp(1rem, 3vw, 2.2rem); border: 1px solid var(--rl-line-strong); border-top: 4px solid var(--rl-ink);
+    box-shadow: 0 25px 80px #100c0726;
+  }
+  #archive-search::backdrop { background: #18150f50; backdrop-filter: blur(10px); }
+  .as-head { display: flex; justify-content: space-between; align-items: center; }
+  .as-head strong { font-size: 1.2rem; font-weight: 850; }
+  button, p, .as-results :global(small) { font: 500 .7rem/1.6 var(--rl-mono); color: hsl(var(--muted-foreground)); }
+  button { padding: .65rem; }
+  input { display: block; margin: 1rem 0; padding: .7rem .4rem; width: 100%; border-bottom: 1px solid currentColor; background: transparent; }
+  .as-results { height: min(44dvh, 25rem); overflow-y: auto; overscroll-behavior: contain; margin-top: .6rem; }
+  .as-results :global(a) { display: grid; grid-template-columns: 3.6rem 1fr auto; align-items: center; gap: .6rem; font-size: .92rem; padding: .9rem .45rem; border-top: 1px solid var(--rl-line); }
+  .as-results :global(a:is(:hover, :focus)) { background: var(--rl-sheet-2); outline-offset: -2px; }
+  @media(max-width: 550px) {
+    .as-results :global(a) { grid-template-columns: 3.2rem 1fr; }
+    .as-results :global(small:last-child) { display: none; }
+  }
+</style>

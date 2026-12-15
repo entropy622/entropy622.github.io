@@ -1,0 +1,13 @@
+RhineLabUI / ANALYSIS OS
+Source: https://github.com/LBEILC/RhineLabUI (6fd4e93)
+Copyright (c) 2026 LBEILC. See /licenses/RhineLabUI-MIT.txt.
+The blog adapts the web interface, rendering code and synthesized music.
+The three original music layers are preserved. The typing sound is synthesized here.
+
+The GLB archive models and 40 demonstration records come from the supplied
+RhineLabUI project. The records are fan-written summaries. These assets are
+not covered by the code license. Arknights, Rhine Lab, the visual designs,
+names and marks belong to their respective rights holders. This is a
+non-official fan project. Reference: https://www.bilibili.com/video/BV1rr4y1b7sz/
+MiSans by Xiaomi: fonts/NOTICE.txt and fonts/MiSans-license.pdf.
+Rolling Number: /licenses/rolling-number.txt. Three.js: /licenses/three.txt.

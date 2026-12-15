@@ -73,13 +73,13 @@ const fs: FsNode = {
 ---
 
 <div class='rt' data-rl-term>
-  <script type='application/json' set:html={JSON.stringify(fs)} />
+  <script is:inline type='application/json' set:html={JSON.stringify(fs).replace(/</g, '\\u003c')} />
   <div class='rt-bar' role='button' tabindex='0' aria-expanded='false' aria-controls='rt-body'>
     <span class='rt-title'><i aria-hidden='true'></i>RL-TERM</span>
-    <span class='rt-peek' aria-hidden='true'><span class='rt-sigil'>$</span><span class='rt-peek-text'></span><span class='rt-caret'></span></span>
-    <span class='rt-name'>aentro@rhine — terminal</span>
+
+    <span class='rt-name'>aentro@rhine</span>
     <span class='rt-hint'><span class='rt-hint-closed'>点击或按 <kbd>`</kbd> 打开</span><span class='rt-hint-open'>Esc 收起</span></span>
-    <span class='rt-ctrl' aria-hidden='true'><span></span><span></span><span></span></span>
+    <span class='rt-ctrl' aria-hidden='true'>×</span>
   </div>
   <div class='rt-body' id='rt-body' inert>
     <div class='rt-scroll'>
@@ -98,6 +98,7 @@ const fs: FsNode = {
 
 <script>
   import { profile } from '@/data/profile'
+  import { files, searchFiles } from '@/utils/archive-client'
 
   interface FsNode {
     name: string
@@ -120,7 +121,6 @@ const fs: FsNode = {
     const log = root.querySelector<HTMLElement>('.rt-log')!
     const input = root.querySelector<HTMLInputElement>('input')!
     const cwdLabel = root.querySelector<HTMLElement>('.rt-input-row .rt-cwd')!
-    const peekText = root.querySelector<HTMLElement>('.rt-peek-text')!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 
     let cwd: string[] = []
@@ -182,6 +182,21 @@ const fs: FsNode = {
       return next
     }
 
+    const vault = root.closest<HTMLElement>('.vault')!
+    function selectFile(code: string) {
+      const file = files.find(f => f.code === code.toUpperCase())
+      if (!file) return print('未找到该编号，输入 files 列出档案', 'err')
+      vault.dispatchEvent(new CustomEvent('archive-select', { detail: file.code }))
+      setOpen(false)
+      vault.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+    }
+    function listFiles(matches: typeof files) {
+      for (const file of matches) {
+        const select = el('button', 'rt-link is-dir', file.code)
+        select.addEventListener('click', () => selectFile(file.code))
+        printNodes(select, document.createTextNode('  '), link(file.title, file.href))
+      }
+    }
     const commands: Record<string, { desc: string; usage?: string; run: (ctx: Ctx) => void }> = {
       help: {
         desc: '列出全部命令',
@@ -249,10 +264,24 @@ const fs: FsNode = {
           if (hit.node.href) printNodes(document.createTextNode('→ '), link(`open ${arg}`, hit.node.href))
         }
       },
+      files: {
+        desc: '列出所有公开档案，点击编号定位档案盒',
+        run: () => listFiles(files)
+      },
+      select: {
+        desc: '在档案库中选中指定编号',
+        usage: 'select <编号>',
+        run: ({arg}) => selectFile(arg)
+      },
       open: {
-        desc: '打开对应页面',
-        usage: 'open [path]',
+        desc: '打开档案编号、路径或当前档案',
+        usage: 'open [编号或路径]',
         run: ({ arg }) => {
+          if (!arg || files.some(f => f.code === arg.toUpperCase())) {
+            if (arg) selectFile(arg)
+            setOpen(false)
+            return vault.dispatchEvent(new Event('archive-open'))
+          }
           const hit = resolve(arg)
           if (!hit?.node.href) return print(`open: ${arg}: 没有可打开的页面`, 'err')
           print(`正在打开 ${hit.node.href} …`, 'ok')
@@ -261,16 +290,15 @@ const fs: FsNode = {
         }
       },
       search: {
-        desc: '按标题、摘要或标签搜索文章',
+        desc: '按编号、标题、摘要或标签搜索档案',
         usage: 'search <词>',
         run: ({ arg }) => {
           const query = arg.toLowerCase()
           if (!query) return print('search: 请输入关键词', 'err')
-          const posts = nodeAt(['blog'])?.children ?? []
-          const hits = posts.filter((post) => (post.info ?? []).join(' ').toLowerCase().includes(query))
+          const hits = searchFiles(query)
           if (!hits.length) return print(`没有找到与「${arg}」相关的文章`, 'muted')
           print(`找到 ${hits.length} 篇：`, 'muted')
-          hits.forEach((post) => printNodes(link(post.info?.[0] ?? post.name, post.href), el('span', 'rt-dim', `  ${post.info?.[1] ?? ''}`)))
+          listFiles(hits)
         }
       },
       theme: {
@@ -322,6 +350,7 @@ const fs: FsNode = {
     }
 
     input.addEventListener('keydown', (event) => {
+      if (event.isComposing) return
       if (event.key === 'Enter') {
         event.preventDefault()
         const value = input.value
@@ -357,18 +386,23 @@ const fs: FsNode = {
       } else if (event.key === 'Escape' && !input.value) {
         event.preventDefault()
         setOpen(false)
-        bar.focus()
+        document.querySelector<HTMLElement>('[data-terminal]')?.focus({ preventScroll: true })
       }
     })
 
     function setOpen(open: boolean) {
       root.classList.toggle('is-open', open)
       bar.setAttribute('aria-expanded', String(open))
+      document.querySelector('[data-terminal]')?.setAttribute('aria-expanded', String(open))
       body.inert = !open
       if (open) setTimeout(() => input.focus({ preventScroll: true }), 200)
       else input.blur()
     }
 
+    document.querySelector('[data-terminal]')?.addEventListener('click', () => {
+      if (vault.getBoundingClientRect().bottom < innerHeight * .9) vault.scrollIntoView({ block: 'start' })
+      setOpen(!root.classList.contains('is-open'))
+    })
     bar.addEventListener('click', () => setOpen(!root.classList.contains('is-open')))
     bar.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
@@ -384,35 +418,17 @@ const fs: FsNode = {
       if (event.key !== '`' || target.closest('input, textarea, [contenteditable="true"]')) return
       event.preventDefault()
       setOpen(true)
-      root.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+      vault.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
     })
 
-    const demos = ['help', 'whoami', 'ls blog', 'cat about.md', 'search unity', 'theme toggle']
-    if (reduced) peekText.textContent = demos[0]
-    else {
-      let demo = 0
-      let char = 0
-      const type = () => {
-        if (!root.classList.contains('is-open')) {
-          const target = demos[demo]
-          peekText.textContent = target.slice(0, char)
-          if (char++ < target.length) return setTimeout(type, 70 + Math.random() * 60)
-          demo = (demo + 1) % demos.length
-          char = 0
-          return setTimeout(type, 1600)
-        }
-        setTimeout(type, 600)
-      }
-      type()
-    }
 
-    print('提示：输入 help 开始，whoami 了解我。', 'muted')
+    print('files 列出档案　 select X-001 选中档案　 open 读取当前档案', 'muted')
   }
 </script>
 
 <style>
   .rt {
-    --rt-bg: #1d1a18;
+    --rt-bg: #191918f7;
     --rt-fg: #ece7dc;
     --rt-muted: #948e84;
     --rt-line: rgba(236, 231, 220, .14);
@@ -437,23 +453,19 @@ const fs: FsNode = {
   .rt-bar:focus-visible { outline: 2px solid var(--rt-accent); outline-offset: -2px; }
   .rt-title { display: inline-flex; align-items: center; gap: .5rem; font-size: .62rem; font-weight: 700; letter-spacing: .18em; color: var(--rt-muted); }
   .rt-title i { width: 6px; height: 6px; border-radius: 50%; background: var(--rt-ok); box-shadow: 0 0 0 3px rgba(111, 211, 150, .18); }
-  .rt-peek, .rt-name { min-width: 0; overflow: hidden; white-space: nowrap; }
-  .rt-peek { display: flex; align-items: center; gap: .55rem; }
+
   .rt-name { display: none; color: var(--rt-muted); font-size: .7rem; letter-spacing: .06em; }
   .rt-sigil { color: var(--rt-accent); }
-  .rt-caret { width: .5rem; height: 1rem; background: var(--rt-accent); animation: rt-blink 1s steps(1) infinite; }
+
   .rt-hint { font-size: .6rem; letter-spacing: .08em; color: var(--rt-muted); white-space: nowrap; }
   .rt-hint kbd { padding: .05rem .35rem; border: 1px solid var(--rt-line); font-family: inherit; color: var(--rt-fg); }
   .rt-hint-open { display: none; }
-  .rt-ctrl { display: flex; gap: 4px; }
-  .rt-ctrl span { width: 9px; height: 9px; border: 1px solid var(--rt-muted); }
-  .rt-ctrl span:last-child { background: var(--rt-accent); border-color: var(--rt-accent); }
+  .rt-ctrl { font-size: 1.2rem; line-height: 1; }
   .rt-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .25s ease; }
   .rt-scroll { min-height: 0; overflow: hidden; }
   .rt.is-open .rt-bar { border-bottom: 1px solid var(--rt-line); }
   .rt.is-open .rt-body { grid-template-rows: 1fr; }
   .rt.is-open .rt-scroll { max-height: 22rem; overflow-y: auto; padding: 1rem 1.1rem 1.1rem; }
-  .rt.is-open .rt-peek { display: none; }
   .rt.is-open .rt-name { display: block; }
   .rt.is-open .rt-hint-closed { display: none; }
   .rt.is-open .rt-hint-open { display: inline; }
@@ -478,14 +490,12 @@ const fs: FsNode = {
   .rt-user { color: var(--rt-accent); }
   .rt-host { color: var(--rt-fg); }
   .rt-input-row input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--rt-fg); font: inherit; caret-color: var(--rt-accent); }
-  @keyframes rt-blink { 50% { opacity: 0; } }
   @media (max-width: 640px) {
     .rt-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
     .rt-hint { display: none; }
     .rt-log :global(.rt-help) { grid-template-columns: 1fr; gap: 0; margin-bottom: .3rem; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .rt-caret { animation: none; }
     .rt-body { transition: none; }
   }
 </style>

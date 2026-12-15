@@ -1,0 +1,9 @@
+---
+import RhineOS from '../../rhine/RhineOS.astro'
+import archive from '../../rhine/archives.json'
+
+const records = archive.records.map(record => ({
+  ...record, key: record.id, keywords: record.abstract, project: false, links: []
+}))
+---
+<RhineOS data={{...archive, records, demo: true}} />

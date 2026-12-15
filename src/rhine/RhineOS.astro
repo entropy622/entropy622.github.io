@@ -1,0 +1,31 @@
+---
+import type { ArchiveData } from './catalog'
+import '@kitlangton/rolling-number/styles.css'
+import './style.css'
+import './document-decryption.css'
+import './decryption.css'
+import './quality-settings.css'
+import './responsive.css'
+import './startup.css'
+import './blog.css'
+
+interface Props { data: ArchiveData }
+const { data } = Astro.props
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#e8e5e1" />
+    <title>{data.demo ? '莱茵生命内部档案' : '博客档案库'} · ANALYSIS OS</title>
+  </head>
+  <body class={data.demo ? 'reference' : 'blog-archive'}>
+    <main id="viewport"><div id="stage"></div></main>
+    <script type="application/json" is:inline id="records" set:html={JSON.stringify(data).replace(/</g, '\\u003c')} />
+    <noscript><a href="/blog" target="_top">浏览文章列表</a></noscript>
+    <script>
+      import './main'
+    </script>
+  </body>
+</html>

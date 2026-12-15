@@ -2,9 +2,9 @@
      Code license: /licenses/RhineLabUI-MIT.txt. Brand rights remain with their owners. -->
 <div id='opening-sequence' aria-hidden='true'>
   <div class='op-brand'>
-    <b>AENTRO</b>
-    <span>PERSONAL BLOG</span>
-    <span>TERMINAL <strong>OS</strong></span>
+    <b>RHINE LAB</b>
+    <span>SYNTHESIZE INFORMATION</span>
+    <span>ANALYSIS <strong>OS</strong></span>
   </div>
   <svg class='op-logo' viewBox='0 0 310 185' fill='none'>
     <path
@@ -16,7 +16,7 @@
     />
     <path class='op-plus' d='M44 70h50M69 45v50' stroke='var(--rl-accent)' stroke-width='15' />
     <path class='op-minus' d='M-7.5 0h15' stroke='var(--rl-accent)' stroke-width='15' />
-    <text class='op-letters' x='66' y='174'></text>
+    <text class='op-letters' x='155' text-anchor='middle' y='174'></text>
   </svg>
   <div class='op-progress'>
     <i><b></b></i>
@@ -88,7 +88,7 @@
           letters.style.opacity = String(1 - out)
         }
 
-        const text = t < 1.4 ? '' : 'AENTRO'.slice(0, 1 + Math.floor(p(t, 1.4, 2.0) * 5))
+        const text = t < 1.4 ? '' : 'RHINE LAB'.slice(0, 1 + Math.floor(p(t, 1.4, 2.0) * 8))
         if (letters.textContent !== text) letters.textContent = text
 
         // Loading runs in two surges with a short stall between them, then completes before the hold.
@@ -217,7 +217,7 @@
     font-family: var(--rl-sans);
     font-size: 16px;
     font-weight: 700;
-    letter-spacing: 22px;
+    letter-spacing: 13px;
   }
 
   @media (prefers-reduced-motion: reduce) { #opening-sequence.is-playing { display: none; } }

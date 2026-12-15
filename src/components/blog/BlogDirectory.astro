@@ -22,11 +22,12 @@ const meta = { description: '技术笔记与日常记录', title: activeKind ? p
 
 <PageLayout {meta}>
   <main class='directory-page directory-blog'>
-    <DirectoryHeader title='文章' label='BLOG' number='01' description='技术笔记与日常记录，按时间倒序归档。' />
+    <DirectoryHeader title={activeKind ? postKindLabel[activeKind] : '文章'} label='BLOG' number='01' description='技术笔记与日常记录，按时间倒序归档。' />
     <div class='directory-blog-grid'>
       <section aria-label='文章列表' class='animate' id='content'>
         <div class='directory-blog-meta'>
           <span>共 {collectionsCount} 篇{activeKind ? postKindLabel[activeKind] : '公开文章'}</span>
+          <button data-search type="button" class="blog-search">检索档案　/</button>
           <span>第 {page.currentPage} / {page.lastPage} 页</span>
         </div>
         {page.data.length === 0 ? <p>还没有文章。</p> : <ol class='rl-entries'>{page.data.map((post) => <PostEntry {post} />)}</ol>}

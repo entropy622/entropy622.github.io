@@ -3,7 +3,7 @@
   position: static;
   margin: 1.75rem 0;
   border: 1px solid var(--rl-line-strong);
-  border-inline-start: 3px solid var(--rl-accent);
+  border-inline-start: 2px solid var(--rl-ink);
   border-radius: 0;
   background: hsl(var(--card) / 0.65);
 }
@@ -18,10 +18,22 @@
 }
 .article-note-label {
   flex: none;
-  color: var(--rl-accent-ink);
+  padding: .12em .55em;
+  background: var(--rl-ink);
+  color: var(--rl-sheet);
   font: 600 0.68rem/1.7 var(--rl-mono);
   letter-spacing: 0.1em;
 }
+.article-note-label::before {
+  content: '';
+  display: inline-block;
+  width: .45em;
+  height: .45em;
+  margin-right: .6em;
+  background: var(--rl-accent);
+  vertical-align: middle;
+}
+.article-note[data-note-kind="explain"] .article-note-label::before { background: var(--rl-green); }
 .article-note-title {
   min-width: 0;
   overflow-wrap: anywhere;

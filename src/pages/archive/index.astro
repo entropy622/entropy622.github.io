@@ -1,0 +1,11 @@
+---
+import { getBlogCollection } from 'astro-pure/server'
+import RhineOS from '../../rhine/RhineOS.astro'
+import { catalog } from '../../rhine/catalog'
+
+const records = catalog(await getBlogCollection())
+const categories = [...new Set(records.map(r => r.category))]
+// The third physical lane is centred in the original camera's opening shot.
+const columns = categories.length === 3 ? [...categories.slice(1), categories[0]] : categories
+---
+<RhineOS data={{records, categories, columns, demo: false}} />

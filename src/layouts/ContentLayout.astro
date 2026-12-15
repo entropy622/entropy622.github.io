@@ -65,7 +65,7 @@ const { meta, highlightColor, back = '/', ...props } = Astro.props
   <BackToTop header='content-header' content='content'>
     <button
       slot='other-icons'
-      aria-label='Toggle sidebar'
+      aria-label='文章目录' aria-controls='sidebar' aria-expanded='false'
       class='size-10 flex items-center justify-center rounded-full border-2 border-transparent bg-muted text-muted-foreground duration-300 hover:border-border/75 md:hidden sm:size-12'
       id='sidebar-btn'
     >
@@ -87,6 +87,7 @@ const { meta, highlightColor, back = '/', ...props } = Astro.props
   }
 
   function toggleSidebar() {
+    sidebarButton?.setAttribute('aria-expanded', String(!sidebar?.classList.contains('show')))
     if (sidebar && sidebar.classList.contains('show')) {
       sidebar.classList.remove('show')
       sidebarShade.style.display = 'none'
@@ -96,6 +97,12 @@ const { meta, highlightColor, back = '/', ...props } = Astro.props
     }
   }
 
+  sidebar?.addEventListener('click', event => {
+    if (sidebar.classList.contains('show') && (event.target as Element).closest('a')) toggleSidebar()
+  })
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && sidebar?.classList.contains('show')) toggleSidebar()
+  })
   sidebarButton?.addEventListener('click', () => {
     toggleSidebar()
   })
