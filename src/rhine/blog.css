@@ -100,3 +100,7 @@
   #stage .result-row { padding-block: 12px; }
   #stage .result-name { padding-right: 0; }
 }
+
+/* Boot elements are transparent after entry. Stop their hidden CSS loops too. */
+#stage:not([data-mode="boot"]) .boot,
+#stage:not([data-mode="boot"]) .boot-background { display: none; }

@@ -75,8 +75,10 @@ export class CardAppearance {
           );
         }
       };
+      // Different parts with identical GLSL can share one compiled program.
+      // The quality and clarity uniforms still belong to each material.
       mat.customProgramCacheKey = () =>
-        `archive-surface-clarity-${name}-${Boolean(palette.low)}`;
+        `archive-${name === "Frosted_Polymer"}-${Boolean(palette.low)}-${Boolean(mat.userData.opticalOrder)}`;
     }
   }
 

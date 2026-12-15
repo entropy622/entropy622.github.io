@@ -81,7 +81,8 @@ import { Icon } from '../user'
       this.classList.toggle('not-top', preScrollY > 20)
       window.addEventListener('scroll', () => {
         this.classList.toggle('not-top', window.scrollY > 20)
-        this.dataset.show = (window.scrollY < 350 || window.scrollY < preScrollY).toString()
+        const show = String(window.scrollY < 350 || window.scrollY < preScrollY)
+        if (this.dataset.show !== show) this.dataset.show = show
         preScrollY = window.scrollY
       })
 

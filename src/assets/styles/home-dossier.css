@@ -10,7 +10,7 @@ body:has(.vault) header-component:not(.not-top) > * { margin-top: clamp(32px,8.5
 body:has(.vault) header-component.not-top > * { margin-top: 10px; }
 body:has(.vault) header-component.not-top::before {
   position: absolute; inset: 0; z-index: -1; height: 66px; width: 100%;
-  background: var(--rl-glass); backdrop-filter: blur(16px); border-bottom: 1px solid var(--rl-line);
+  background: var(--rl-paper); border-bottom: 1px solid var(--rl-line);
 }
 body:has(.vault) header-component[data-show=false]:not(.expanded) { transform: translateY(-90px); }
 body:has(.vault) .rl-footer, .vault-feed { width: min(72rem, 100% - var(--gutter) * 2); margin-inline: auto; }

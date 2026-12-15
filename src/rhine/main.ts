@@ -4,13 +4,14 @@ import type { RecordData } from "./catalog";
 import { InspectionOverlay } from "./inspection-overlay";
 import { DocumentDecryption } from "./document-decryption";
 import { escapeHtml } from "./html";
-import { normalizeQuality, qualityPresets, type QualityPreset, type RenderQuality } from "./render-quality";
+import { renderLoop } from "./render-loop";
+import { preferredQuality, normalizeQuality, qualityPresets, type QualityPreset, type RenderQuality } from "./render-quality";
 import { qualityMarkup, syncQualityUI } from "./quality-settings";
 import { viewportLayout } from "./viewport-layout";
 import { assetUrl } from "./asset-url";
 import { createRollingNumber, createRollingText } from "@kitlangton/rolling-number";
 import { ArchiveScene } from "./scene";
-import { ModelViewer } from "./model-viewer";
+import type { ModelViewer } from "./model-viewer";
 import { ContentTransition, SurfaceTransition } from "./ui-transitions";
 import { BootSequence } from "./boot";
 import { wrap, type ArchiveNavigation } from "./archive-loop";
@@ -116,7 +117,7 @@ function readLocal<T>(key: string, fallback: T): T {
 }
 const bookmarkKey = demo ? "rhine-reference-bookmarks" : "rhine-bookmarks";
 const saved = new Set(readLocal<string[]>(bookmarkKey, []).filter(key => records.some(r => r.key === key)));
-const storedPrefs = readLocal<Partial<{ sound: boolean; music: boolean; soundVolume: number; musicVolume: number; reduced: boolean; quality: boolean; rendering: RenderQuality }>>("rhine-settings", {});
+const storedPrefs = readLocal<Partial<{ sound: boolean; music: boolean; soundVolume: number; musicVolume: number; reduced: boolean; quality: boolean; renderingVersion: number; rendering: RenderQuality }>>("rhine-settings", {});
 const prefs = {
   sound: false,
   music: false,
@@ -125,11 +126,12 @@ const prefs = {
   reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
   quality: true,
   ...storedPrefs,
-  rendering: normalizeQuality(storedPrefs.rendering, storedPrefs.quality !== false),
+  renderingVersion: 1,
+  rendering: preferredQuality(storedPrefs),
 };
 const rollingMotion = {
   duration: 460,
-  motionBlur: true,
+  motionBlur: false,
   animated: !prefs.reduced,
 };
 const numberOptions = {
@@ -223,6 +225,8 @@ function savePrefs() {
   }
   scene?.setReduced(prefs.reduced);
   scene?.setQuality(prefs.rendering);
+  if (started && scene.needsModel && !scene.hasModel) void loadModel();
+  loop.request();
   viewer?.setQuality(prefs.rendering);
   syncQualityUI(prefs.rendering);
   updateQualitySummary();
@@ -305,6 +309,7 @@ function setMode(next: Mode) {
   }
   $("#detail-ui").inert = next !== "detail" || Boolean(modal);
   scene?.setMode(next === "boot" ? "hidden" : next);
+  if (next !== "archive" && !scene.hasModel) void loadModel();
   if (next !== "boot") {
     bootSequence.reset();
     $(".callout-rule").style.removeProperty("transform");
@@ -495,7 +500,7 @@ function renderDetail() {
   $('[data-action="bookmark"]').setAttribute("aria-pressed", String(saved.has(r.key)));
   $("#detail-content").scrollTop = 0;
   $("#detail-content").setAttribute("tabindex", "-1");
-  documentDecryption.reset($("#detail-content"), prefs.reduced || scene.decryptionFrame.phase === "clear");
+  documentDecryption.reset($("#detail-content"), !scene.needsModel || prefs.reduced || scene.decryptionFrame.phase === "clear");
   setTab(activeTab, false);
 }
 function overview() {
@@ -559,6 +564,7 @@ function openModal(kind: NonNullable<typeof modal>) {
   }
   modalClosing = false;
   modal = kind;
+  syncActivity();
   searchQuery = "";
   filter = "全部档案";
   audio.play("page-open");
@@ -574,6 +580,7 @@ function closeModal(afterClose?: () => void) {
   audio.play("page-close");
   modalTransition!.hide(prefs.reduced, () => {
     modal = null;
+    syncActivity();
     modalClosing = false;
     $("#modal-root").replaceChildren();
     modalTransition = undefined;
@@ -635,8 +642,17 @@ function renderResults() {
 function updateQualitySummary() {
   const summary = document.querySelector("#quality-summary");
   if (!summary || !scene) return;
-  const canvas = scene.renderer.domElement;
-  const metrics = JSON.parse(canvas.parentElement?.dataset.renderQuality ?? "{}");
+  if (!scene.needsModel && mode === "archive") {
+    const canvas = scene.previewSize;
+    summary.textContent = `轻量预览 ${canvas.width} × ${canvas.height} · 打开档案时加载三维模型`;
+    return;
+  }
+  const canvas = scene.modelSize;
+  if (!canvas) {
+    summary.textContent = "正在准备三维模型…";
+    return;
+  }
+  const metrics = JSON.parse($("#three-scene").dataset.renderQuality ?? "{}");
   summary.textContent = `实际渲染 ${canvas.width} × ${canvas.height} · ${prefs.rendering.antialias === "smaa" ? "SMAA" : "原始抗锯齿"} · 纹理 ${metrics.anisotropy ?? 1}×${metrics.limited ? " · 已达到缓冲上限" : ""}`;
 }
 function motionSettingsMarkup() {
@@ -738,7 +754,12 @@ document.addEventListener("click", (e) => {
     // Safari does not always focus a button when it is tapped. Capture the
     // actual opener so closing the modal reliably restores the right control.
     el.focus({ preventScroll: true });
-    viewer ??= new ModelViewer($("#stage"), () => { audio.setScene(mode); audio.play("page-close"); }, (sound) => audio.play(sound === "tick" ? "ui-tick" : sound));
+    if (!scene.hasModel) return;
+    viewer ??= new scene.Viewer($("#stage"), () => {
+      audio.setScene(mode);
+      audio.play("page-close");
+      loop.request();
+    }, (sound) => audio.play(sound === "tick" ? "ui-tick" : sound), loop.request);
     audio.setScene("viewer");
     viewer.setQuality(prefs.rendering);
     scene.finishDecryption();
@@ -951,68 +972,86 @@ if (host) {
     const next = (event as CustomEvent).detail === "visible";
     if (visible === next) return;
     visible = next;
-    audio.setVisible(visible);
-    if (visible && started) requestAnimationFrame(frame);
+    audio.setVisible(next);
+    syncActivity();
   });
 }
-let lastTime = 0,
-  frameCount = 0,
-  frameStart = performance.now(),
-  fps = 0;
+const loop = renderLoop(frame);
+let clockTimer: number | undefined;
+const tickClock = () => { $("#clock").textContent = new Date().toLocaleTimeString("en-GB"); };
+
+function syncActivity() {
+  const active = started && visible && !document.hidden;
+  loop.pause(!active || Boolean(modal));
+  if (active && !modal && clockTimer === undefined) {
+    tickClock();
+    clockTimer = window.setInterval(tickClock, 1000);
+  } else if ((!active || modal) && clockTimer !== undefined) {
+    window.clearInterval(clockTimer);
+    clockTimer = undefined;
+  }
+}
+document.addEventListener("visibilitychange", syncActivity);
+
 function frame(ms: number) {
-  if (!visible) return;
-  if (document.hidden) { requestAnimationFrame(frame); return; }
   const time = ms / 1000;
-  const cinema =
-    mode === "boot" && ready
-      ? bootFrame(time - bootStart)
-      : undefined;
-  // The calibrated 2D opening fully covers the scene until array entry.
-  if (!viewer?.isOpen && (!cinema || cinema.time >= 21.9)) scene?.update(time, cinema);
-  viewer?.update(time);
-  if (scene && mode === "detail") {
+  if (viewer?.isOpen) return viewer.update(time);
+  const cinema = mode === "boot" ? bootFrame(time - bootStart) : undefined;
+  if (cinema && (cinema.time < 21.9 || !scene.hasModel)) return true;
+  // Reading and article links remain available even during a slow or failed GLB load.
+  const waiting = mode === "detail" && !scene.hasModel;
+  const moving = !waiting && scene.update(time, cinema);
+  const visibility = waiting || (mode === "detail" && !scene.needsModel) ? 1 : scene.detailVisibility;
+  if (mode === "detail") {
     documentDecryption.update(time, scene.decryptionFrame, prefs.reduced);
-    $("#detail-content").style.opacity = String(scene.detailVisibility);
-    $("#detail-content").style.transform =
-      `translateY(${(1 - scene.detailVisibility) * 18}px)`;
-    $("#detail-content").inert = scene.detailVisibility < 0.1;
-    if (pendingDetailFocus && scene.detailVisibility >= 0.1 && !modal && !viewer?.isOpen) {
-      $("#detail-content").focus({ preventScroll: true });
+    const content = $("#detail-content");
+    content.style.opacity = String(visibility);
+    content.style.transform = `translateY(${(1 - visibility) * 18}px)`;
+    content.inert = visibility < 0.1;
+    if (pendingDetailFocus && visibility >= 0.1 && !modal) {
+      content.focus({ preventScroll: true });
       pendingDetailFocus = false;
     }
   }
-  $("#stage").style.setProperty("--detail-shade", String(mode === "boot" ? 0 : scene?.detailVisibility ?? 0));
-  if (scene) inspectionOverlay.render(scene.decryptionFrame,
-    (x, y) => scene.projectCard(x, y), Boolean(cinema));
-  if (Math.floor(time) !== lastTime) {
-    lastTime = Math.floor(time);
-    $("#clock").textContent = new Date().toLocaleTimeString("en-GB");
-  }
-  frameCount++;
-  if (import.meta.env.DEV && ms - frameStart > 1000) {
-    fps = (frameCount * 1000) / (ms - frameStart);
-    frameStart = ms;
-    frameCount = 0;
-    $("#three-scene").dataset.fps = String(Math.round(fps));
-    $("#three-scene").dataset.renderStats = JSON.stringify(scene?.getStats());
-  }
-  requestAnimationFrame(frame);
+  $("#stage").style.setProperty("--detail-shade", String(mode === "boot" ? 0 : visibility));
+  inspectionOverlay.render(scene.decryptionFrame, (x, y) => scene.projectCard(x, y), Boolean(cinema));
+  if (import.meta.env.DEV && !moving)
+    $("#three-scene").dataset.renderStats = JSON.stringify(scene.getStats());
+  return moving || (mode === "detail" && documentDecryption.animating);
 }
-async function start() {
+
+async function loadModel() {
+  const button = $<HTMLButtonElement>(".viewer-open");
+  if (button.dataset.loading) return;
+  button.dataset.loading = "true";
+  button.disabled = true;
+  button.textContent = "载入模型中…";
+  try {
+    await scene.load();
+    button.disabled = false;
+    button.innerHTML = "360° 查看文档模型 <span>↗</span>";
+    updateQualitySummary();
+  } catch (error) {
+    console.warn("Archive model unavailable", error);
+    button.textContent = "三维模型暂不可用";
+    prefs.rendering = { ...qualityPresets.performance };
+    scene.setQuality(prefs.rendering);
+    syncQualityUI(prefs.rendering);
+    updateQualitySummary();
+    if (mode === "detail") documentDecryption.reset($("#detail-content"), true);
+    if (mode === "boot") setMode("archive");
+    loop.request();
+  } finally {
+    delete button.dataset.loading;
+  }
+}
+function start() {
   try {
     scene = new ArchiveScene($("#three-scene"));
-    scene.renderer.domElement.addEventListener("webglcontextlost", () => {
-      signalHost("error");
-    });
-    await Promise.all([
-      scene.load(),
-      // With unicode-range faces, preload the opening's actual characters,
-      // not every font shard. Other archive text loads on demand.
-      document.fonts.load("300 20px MiSans", "ACCESS WELCOME TO INTERNAL DATABASE"),
-      document.fonts.load("400 20px MiSans", "身份信息确认请求已接收开始处理权限验证通过欢迎访问莱茵生命内部资料档案编号保密级别商业区选择档案：0123456789 JOYCE MOORE"),
-      document.fonts.load("600 20px MiSans", "SYNTHESIZE INFORMATION ANALYSIS OS"),
-      document.fonts.load("700 20px MiSans", "RHINE LAB WELCOME TO INTERNAL DATABASE"),
-    ]);
+    scene.onError = () => signalHost("error");
+    scene.onChange = loop.request;
+    scene.setQuality(prefs.rendering);
+    if (scene.needsModel) void loadModel();
     scene.select(selected);
     scene.onOpen = openFile;
     scene.onSelect = (i, cell) => {
@@ -1068,9 +1107,8 @@ function completeStartup(silent: boolean) {
   audio.restartBoot();
   const fade = prefs.reduced ? 0 : 600;
   bootStart = (performance.now() + fade) / 1000 - 1.76;
-  setMode("boot");
-  if (host || params.get("scene") === "archive" || prefs.reduced) setMode("archive");
-  if (params.get("scene") === "detail") setMode("detail");
+  setMode(params.get("scene") === "detail" ? "detail" :
+    host || params.get("scene") === "archive" || prefs.reduced ? "archive" : "boot");
   $("#stage").inert = false;
   $(".mobile-entry").inert = false;
   loading.classList.add("loaded");
@@ -1084,9 +1122,13 @@ function completeStartup(silent: boolean) {
       target.focus({ preventScroll: true });
     }
   }, fade);
-  requestAnimationFrame(frame);
   signalHost("ready");
+  syncActivity();
 }
 updateSelection();
-void start();
-if (import.meta.hot) import.meta.hot.dispose(() => audio.dispose());
+start();
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  loop.pause(true);
+  window.clearInterval(clockTimer);
+  audio.dispose();
+});

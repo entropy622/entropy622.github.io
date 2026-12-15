@@ -36,6 +36,7 @@
     let entries = []
     let buttons = []
     let active = -1
+    let offsets = []
 
     const topOf = (entry) => (entry.node ? entry.node.getBoundingClientRect().top + scrollY - HEADER_OFFSET : 0)
     const showTip = (i) => {
@@ -52,12 +53,17 @@
     const sync = () => {
       const probe = scrollY + innerHeight * 0.3
       let next = 0
-      for (let i = 0; i < entries.length; i++) if (topOf(entries[i]) <= probe - HEADER_OFFSET) next = i
+      for (let i = 0; i < offsets.length; i++) if (offsets[i] <= probe - HEADER_OFFSET) next = i
       if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) next = entries.length - 1
       if (next === active) return
       buttons[active]?.removeAttribute('aria-current')
       buttons[next]?.setAttribute('aria-current', 'true')
       active = next
+    }
+
+    const measure = () => {
+      offsets = entries.map(topOf)
+      sync()
     }
 
     const build = () => {
@@ -83,7 +89,7 @@
       rail.style.setProperty('--rl-tick-h', `${Math.max(6, Math.min(14, (innerHeight * 0.66) / Math.max(1, entries.length)))}px`)
       rail.classList.toggle('is-ready', entries.length >= 2)
       active = -1
-      sync()
+      measure()
     }
 
     let queued = false
@@ -96,7 +102,9 @@
       })
     }, { passive: true })
     addEventListener('resize', build)
-    addEventListener('load', build)
+    addEventListener('load', measure)
+    document.fonts.addEventListener('loadingdone', measure)
     build()
+    new ResizeObserver(measure).observe(document.querySelector('#main-container') || document.body)
   })()
 </script>

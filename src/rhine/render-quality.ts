@@ -20,7 +20,7 @@ export const qualityPresets = {
     aoSamples: 0,
     aoResolution: 0.5,
     depthOfField: 0,
-    transmission: 0.5,
+    transmission: 1,
     anisotropy: 4,
   },
   original: {
@@ -59,7 +59,7 @@ export const qualityPresets = {
 } as const satisfies Record<string, RenderQuality>;
 export type QualityPreset = keyof typeof qualityPresets;
 export const presetLabels: Record<QualityPreset, string> = {
-  performance: "性能",
+  performance: "性能 · 轻量预览",
   original: "原始",
   high: "高",
   ultra: "极高",
@@ -124,6 +124,17 @@ export function matchingPreset(
   );
 }
 
+// The old startup code saved "original" on every visit, including when the
+// user never touched Settings. Migrate just that default, once.
+export function preferredQuality(saved: { rendering?: RenderQuality; quality?: boolean; renderingVersion?: number }) {
+  const quality = normalizeQuality(saved.rendering, saved.quality !== false);
+  const oldPerformance = quality.transmission === .5 &&
+    matchingPreset({ ...quality, transmission: 1 }) === "performance";
+  if (!saved.renderingVersion && (!saved.rendering || matchingPreset(quality) === "original" || oldPerformance))
+    return { ...qualityPresets.performance };
+  return quality;
+}
+
 export function renderDimensions(
   quality: RenderQuality,
   width: number,
@@ -138,7 +149,7 @@ export function renderDimensions(
   // Bound all full-resolution postprocessing targets to 8.3 MP and device limits.
   const ratio = Math.min(
     requested,
-    Math.sqrt(8_294_400 / Math.max(1, width * height)),
+    Math.sqrt((matchingPreset(quality) === "performance" ? 1_440_000 : 8_294_400) / Math.max(1, width * height)),
     maxTextureSize / Math.max(1, width, height),
   );
   return {

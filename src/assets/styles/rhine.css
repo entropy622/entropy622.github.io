@@ -163,12 +163,11 @@ html header-component.not-top {
   padding-inline: 1rem;
   border: 1px solid var(--rl-line-strong);
   border-radius: 0;
-  background: var(--rl-glass);
-  -webkit-backdrop-filter: blur(12px) saturate(1.2);
-  backdrop-filter: blur(12px) saturate(1.2);
+  background: var(--rl-paper);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: var(--rl-shadow);
 }
-html.dark header-component.not-top { background: var(--rl-glass); }
 html header-component.not-top::before {
   content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px; background: var(--rl-accent); pointer-events: none;
 }

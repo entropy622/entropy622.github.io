@@ -9,6 +9,8 @@ export class DocumentDecryption {
   private started: number | null = null;
   private progress = 0;
 
+  get animating() { return this.started !== null && this.progress < 1; }
+
   reset(root: HTMLElement, clear: boolean) {
     this.remove();
     this.root = root;

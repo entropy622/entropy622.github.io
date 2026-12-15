@@ -110,6 +110,7 @@
       let begin = 0
       let offset = 0
       let raf = 0
+      let lastFrame = -Infinity
       let fading = false
       let finished = false
       const now = () => (performance.now() - begin) / 1000 + offset
@@ -135,7 +136,10 @@
           root.style.transition = 'opacity .9s cubic-bezier(.4, 0, .2, 1)'
           root.style.opacity = '0'
         }
-        if (t < ERASE_END) frame(t)
+        if (t < ERASE_END && ms - lastFrame >= 32) {
+          lastFrame = ms
+          frame(t)
+        }
         if (t >= END) finish()
         else raf = requestAnimationFrame(tick)
       }

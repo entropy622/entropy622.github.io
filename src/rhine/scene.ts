@@ -1,15 +1,8 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { createArchiveLighting, type LightingLook } from "./archive-lighting";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { SSAOPass } from "three/addons/postprocessing/SSAOPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
-import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
-import { normalizeQuality, type RenderQuality } from "./render-quality";
-import { applyTextureQuality, resizeQuality } from "./quality-renderer";
-import { CardAppearance } from "./appearance";
+import type { LightingLook } from "./archive-lighting";
+import { RackPreview } from "./rack-preview";
+import { matchingPreset, normalizeQuality, type RenderQuality } from "./render-quality";
+import type { CardAppearance } from "./appearance";
 import { configureInternalOptics } from "./internal-optics";
 import { DecryptionController } from "./decryption";
 import { archiveColumns, rowPeriod, labelNumber, fileLocation } from "./data";
@@ -39,29 +32,54 @@ import {
   settlingWave,
   damp,
   columnStrength,
-  idleWave,
   cinematicField,
   INSPECTION_LIFT,
   returnStep,
 } from "./motion";
+
+type Graphics = typeof import("./archive-graphics");
 
 const ease = (t: number) => {
   t = THREE.MathUtils.clamp(t, 0, 1);
   return t * t * t * (t * (t * 6 - 15) + 10);
 };
 export class ArchiveScene {
-  readonly renderer: THREE.WebGLRenderer;
+  private renderer!: THREE.WebGLRenderer;
+  private preview = new RackPreview();
+  private lightweight = true;
+  private loading?: Promise<void>;
+  private activeCanvas = this.preview.canvas;
+  private fresh = true;
+  private settled = false;
+  private invalidate() {
+    this.settled = false;
+    this.onChange?.();
+  }
+  private rendered3D = false;
+  private visibleCells: ArchiveCell[] = [];
+  private frustum = new THREE.Frustum();
+  private bounds = new THREE.Box3();
+  private projection = new THREE.Matrix4();
+  private anchor = new THREE.Vector3();
+  onChange?: () => void;
+  onError?: () => void;
+  get previewSize() { return this.preview.canvas; }
+  get modelSize() { return this.renderer?.domElement; }
+  get needsModel() { return !this.lightweight; }
+  get hasModel() { return this.loaded; }
   readonly scene = new THREE.Scene();
   // The reference uses a long lens 72–140 units from the cassette. A 0.1 near
   // plane quantizes adjacent optical layers to the same depth (visible shimmer).
   // All visible foreground geometry is beyond 5; retain the framing and lens.
   readonly camera = new THREE.PerspectiveCamera(34, 16 / 9, 5, 300);
-  private composer: EffectComposer;
-  private ao: SSAOPass;
-  private bokeh: BokehPass;
+  private graphics!: Graphics;
+  private pipeline: ReturnType<Graphics["postprocessing"]>;
+  private effectsKey = "";
+  private rackMeshes: { mesh: THREE.InstancedMesh; full: THREE.BufferGeometry; simple: THREE.BufferGeometry }[] = [];
+  get Viewer() { return this.graphics.ModelViewer; }
   private instances: THREE.InstancedMesh[] = [];
   private model = new THREE.Group();
-  private appearance = new CardAppearance();
+  private appearance!: CardAppearance;
   private decryption = new DecryptionController();
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
@@ -80,8 +98,6 @@ export class ArchiveScene {
   private canInspect = false;
   private clearance = 0;
   private pulseGain = 1;
-  private idleGain = 0;
-  private lastInteraction = 0;
   private scanTime = 29.1;
   private scanBlend = 0;
   private cameraAim = new THREE.Vector3();
@@ -102,7 +118,6 @@ export class ArchiveScene {
   private reveal = 0;
   private targetReveal = 0;
   private last = 0;
-  private pointer = new THREE.Vector2();
   private dragging = false;
   private hoverCell: ArchiveCell | null = null;
   private hoverLifts = new Map<string, number>();
@@ -114,17 +129,15 @@ export class ArchiveScene {
   private cancelPointer = () => {};
   private rotation = 0;
   private targetRotation = 0;
-  private light: THREE.DirectionalLight;
-  private clock = 0;
+  private light!: THREE.DirectionalLight;
   private loaded = false;
+  private renderedFrames = 0;
   private labelCanvas = document.createElement("canvas");
   private labelTexture?: THREE.CanvasTexture;
   private labelMark = new Image();
   private reduced = false;
   private quality = normalizeQuality(undefined);
   private appliedQuality = "";
-  private smaa = new SMAAPass();
-  private aoKernelSize = 32;
   private displayHeight = 0;
   private layoutKind = "";
   onOpen?: () => void;
@@ -137,16 +150,34 @@ export class ArchiveScene {
     private readonly deferSelectionPulse = false,
     private readonly lightingLook: LightingLook = "baseline",
   ) {
-    this.renderer = new THREE.WebGLRenderer({
+    const count = LOOP_COLUMNS * LOOP_ROWS;
+    for (let index = 0; index < count; index++) {
+      const cell = poolCell(index);
+      this.cells.push(cell);
+      this.positions.push(this.cellPosition(cell));
+    }
+    this.labelCanvas.width = 512;
+    this.labelCanvas.height = 220;
+    this.labelCanvas.getContext("2d")!.scale(.5, .5);
+    this.labelMark.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(labelMarkSvg)}`;
+    this.preview.canvas.setAttribute("aria-label", "研究档案阵列，点击选择，拖动切换档案");
+    container.append(this.preview.canvas);
+    this.scene.fog = new THREE.Fog("#eae5e1", 22, 47);
+    this.camera.position.set(-62.26, 35.98, 43.28);
+    this.cameraAim.set(-0.5, 1.1, 0.4);
+    this.camera.fov = 6.15;
+    this.camera.lookAt(this.cameraAim);
+    this.bindPointer();
+  }
+
+  private createRenderer() {
+    const { lightingLook } = this;
+    this.renderer = new this.graphics.WebGLRenderer({
       antialias: true,
       alpha: false,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     });
-    this.renderer.setPixelRatio(
-      Math.min(devicePixelRatio, 1.5) *
-        Math.min(innerWidth / 1920, innerHeight / 1080),
-    );
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.domElement.addEventListener("webglcontextlost", () => this.onError?.());
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -156,10 +187,8 @@ export class ArchiveScene {
       "aria-label",
       "三维研究档案阵列，点击选择，左右拖动切列，上下拖动或滚轮切换列内档案",
     );
-    container.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color("#eae5e1");
-    this.scene.fog = new THREE.Fog("#eae5e1", 22, 47);
-    this.light = createArchiveLighting(this.renderer, this.scene, lightingLook);
+    this.light = this.graphics.createArchiveLighting(this.renderer, this.scene, lightingLook);
     this.light.castShadow = true;
     Object.assign(this.light.shadow.camera, {
       left: -16,
@@ -181,50 +210,31 @@ export class ArchiveScene {
     floor.position.y = -4.63;
     floor.receiveShadow = true;
     this.scene.add(floor);
-    this.camera.position.set(-62.26, 35.98, 43.28);
-    this.cameraAim.set(-0.5, 1.1, 0.4);
-    this.camera.fov = 6.15;
-    this.camera.lookAt(this.cameraAim);
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.ao = new SSAOPass(
-      this.scene,
-      this.camera,
-      container.clientWidth,
-      container.clientHeight,
-    );
-    this.ao.kernelRadius = lightingLook === "refined" ? 0.44 : 0.38;
-    this.ao.minDistance = 0.001;
-    this.ao.maxDistance = 0.09;
-    this.composer.addPass(this.ao);
-    this.bokeh = new BokehPass(this.scene, this.camera, {
-      focus: 25,
-      aperture: 0.0018,
-      maxblur: 0.011,
-    });
-    this.composer.addPass(this.bokeh);
-    this.smaa.enabled = false;
-    this.composer.addPass(this.smaa);
-    this.composer.addPass(new OutputPass());
-    this.bindPointer();
   }
-  async load(assetUrl = publicAsset("assets/archive-cassette.glb")) {
-    this.labelMark.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(labelMarkSvg)}`;
-    await this.labelMark.decode();
-    const gltf = await new GLTFLoader().loadAsync(
-      assetUrl,
-    );
+
+  load() {
+    // Create the context, lighting and full model only on the first inspection,
+    // cinematic replay or explicit higher-quality request.
+    return this.loading ??= this.loadModel().catch(error => {
+      this.loading = undefined;
+      throw error;
+    });
+  }
+
+  private async loadModel() {
+    this.graphics = await import("./archive-graphics");
+    const [gltf] = await Promise.all([
+      new this.graphics.GLTFLoader().loadAsync(publicAsset("assets/archive-cassette.glb")),
+      this.labelMark.decode(),
+    ]);
+    this.appearance = new this.graphics.CardAppearance();
+    this.createRenderer();
     gltf.scene.updateMatrixWorld(true);
     const meshes: THREE.Mesh[] = [];
     gltf.scene.traverse((o) => {
       if (o instanceof THREE.Mesh) meshes.push(o);
     });
-    const count = LOOP_COLUMNS * LOOP_ROWS;
-    for (let index = 0; index < count; index++) {
-      const cell = poolCell(index);
-      this.cells.push(cell);
-      this.positions.push(this.cellPosition(cell));
-    }
+    const count = this.cells.length;
     for (const mesh of meshes) {
       const geom = mesh.geometry
         .clone()
@@ -341,11 +351,10 @@ export class ArchiveScene {
       inst.castShadow = name === "Optical_Diffuser";
       inst.receiveShadow = true;
       inst.frustumCulled = false;
+      this.rackMeshes.push({ mesh: inst, full: geom, simple: this.graphics.rackGeometry(name, geom) });
       this.instances.push(inst);
       this.scene.add(inst);
     }
-    this.labelCanvas.width = 1024;
-    this.labelCanvas.height = 440;
     this.labelTexture = new THREE.CanvasTexture(this.labelCanvas);
     this.labelTexture.colorSpace = THREE.SRGBColorSpace;
     this.labelTexture.anisotropy =
@@ -363,15 +372,20 @@ export class ArchiveScene {
     this.model.add(label);
     this.appearance.prepare(this.model);
     this.appearance.apply(this.model, 0);
-    this.drawLabel(0);
+    this.drawLabel(this.selectedIndex);
     this.scene.add(this.model);
-    this.model.position.copy(this.positions[this.selectedSlot]);
+    this.appliedQuality = "";
+    this.setQuality(this.quality);
+    // Keep the cached overview and the article links responsive while the
+    // driver prepares the first glass and transmission shader programs.
+    await this.renderer.compileAsync(this.scene, this.camera);
     this.loaded = true;
+    this.invalidate();
   }
 
   private assemblyTemplate?: Promise<THREE.Group>;
   async createAssemblyModel() {
-    this.assemblyTemplate ??= new GLTFLoader()
+    this.assemblyTemplate ??= new this.graphics.GLTFLoader()
       .loadAsync(publicAsset("assets/archive-assembly.glb"))
       .then((gltf) => {
         gltf.scene.updateMatrixWorld(true);
@@ -452,7 +466,7 @@ export class ArchiveScene {
       }
       this.outgoing = [];
     }
-    this.lastInteraction = this.clock;
+    this.invalidate();
     this.targetReveal = mode === "hidden" ? 0 : 1;
     this.targetDetail = mode === "detail" ? 1 : 0;
     this.dragging = false;
@@ -463,6 +477,7 @@ export class ArchiveScene {
   }
   setReduced(value: boolean) {
     if (value && !this.reduced) this.cancelPointer();
+    if (this.reduced !== value) this.invalidate();
     this.reduced = value;
   }
   setQuality(value: RenderQuality | boolean) {
@@ -474,21 +489,22 @@ export class ArchiveScene {
     if (this.appliedQuality === key) return;
     this.appliedQuality = key;
     this.quality = quality;
-    if (quality.aoSamples && quality.aoSamples !== this.aoKernelSize) {
-      const old = this.ao;
-      this.ao = new SSAOPass(this.scene, this.camera, 1, 1, quality.aoSamples);
-      this.ao.kernelRadius = old.kernelRadius;
-      this.ao.minDistance = old.minDistance;
-      this.ao.maxDistance = old.maxDistance;
-      const index = this.composer.passes.indexOf(old);
-      this.composer.removePass(old);
-      this.composer.insertPass(this.ao, index);
-      old.dispose();
-      this.aoKernelSize = quality.aoSamples;
+    this.lightweight = matchingPreset(quality) === "performance";
+    this.invalidate();
+    if (!this.renderer) {
+      this.resize();
+      return;
     }
-    this.ao.enabled = quality.aoSamples > 0;
-    this.bokeh.enabled = quality.depthOfField > 0;
-    this.smaa.enabled = quality.antialias === "smaa";
+    for (const { mesh, full, simple } of this.rackMeshes)
+      mesh.geometry = this.lightweight ? simple : full;
+    const effects = [quality.aoSamples, !!quality.depthOfField, quality.antialias].join("/");
+    if (effects !== this.effectsKey) {
+      this.pipeline?.dispose();
+      this.pipeline = this.graphics.postprocessing(
+        this.renderer, this.scene, this.camera, quality, this.lightingLook === "refined",
+      );
+      this.effectsKey = effects;
+    }
     this.renderer.shadowMap.enabled = quality.shadows > 0;
     const size = Math.min(
       quality.shadows || 1024,
@@ -500,7 +516,7 @@ export class ArchiveScene {
       this.light.shadow.mapSize.set(size, size);
     }
     this.light.shadow.needsUpdate = true;
-    applyTextureQuality(this.scene, this.renderer, quality);
+    this.graphics.applyTextureQuality(this.scene, this.renderer, quality);
     this.resize();
   }
   private cellPosition(cell: ArchiveCell) {
@@ -550,7 +566,7 @@ export class ArchiveScene {
   select(index: number, navigation?: ArchiveNavigation) {
     if (!this.navigatingDrag) this.cancelPointer();
     this.setHover(null);
-    this.lastInteraction = this.clock;
+    this.invalidate();
     this.selectedIndex = index;
     const canonical = fileLocation(index);
     const next = canonical.slot;
@@ -558,13 +574,13 @@ export class ArchiveScene {
       ? selectionCell(index, this.selectedCell, navigation)
       : { lane: canonical.lane, row: canonical.row };
     const changed = !sameCell(cell, this.selectedCell);
-    if (this.looping && changed && this.loaded && this.lift.value > 0.0001) {
+    if (this.looping && changed && this.rendered3D && this.lift.value > 0.005) {
       const group = this.model.clone(true);
       this.appearance.prepare(group);
       const label = group.children[group.children.length - 1] as THREE.Mesh;
       const canvas = document.createElement("canvas");
-      canvas.width = 1024;
-      canvas.height = 440;
+      canvas.width = this.labelCanvas.width;
+      canvas.height = this.labelCanvas.height;
       canvas.getContext("2d")!.drawImage(this.labelCanvas, 0, 0);
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
@@ -608,16 +624,15 @@ export class ArchiveScene {
     }
     if (this.deferSelectionPulse) {
       this.pendingPulse = this.looping ? { ...cell } : null;
-    } else this.emitPulse(cell);
+    } else if (changed && this.looping && !this.reduced) this.emitPulse(cell);
     this.targetRotation = 0;
     this.drawLabel(index);
   }
   private emitPulse(cell: ArchiveCell) {
-    this.pulses.push({ ...cell, time: this.clock });
+    this.pulses.push({ ...cell, time: performance.now() / 1000 });
     this.pulses = this.pulses.slice(-6);
   }
   private drawLabel(index: number) {
-    if (!this.labelTexture) return;
     const c = this.labelCanvas.getContext("2d")!;
     c.fillStyle = "#e6e2d9";
     c.fillRect(0, 0, 1024, 440);
@@ -639,8 +654,8 @@ export class ArchiveScene {
     c.fillStyle = "#171713";
     c.font = "bold 64px MiSans";
     c.fillText("INFO", 830, 143);
-    c.drawImage(this.labelMark, 790, 242, 210, 98);
-    this.labelTexture.needsUpdate = true;
+    if (this.labelMark.naturalWidth) c.drawImage(this.labelMark, 790, 242, 210, 98);
+    if (this.labelTexture) this.labelTexture.needsUpdate = true;
   }
   resize() {
     const w = this.container.clientWidth,
@@ -656,28 +671,32 @@ export class ArchiveScene {
     }
     this.displayHeight = displayHeight;
     this.layoutKind = kind;
-    const dimensions = resizeQuality(
+    this.preview.resize(this.container.getBoundingClientRect());
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.invalidate();
+    if (!this.renderer) return;
+    const dimensions = this.graphics.resizeQuality(
       this.renderer,
-      this.composer,
+      this.pipeline?.composer,
       this.container,
       this.quality,
     );
-    this.ao.setSize(
+    const ao = this.pipeline?.ao;
+    ao?.setSize(
       Math.max(1, Math.floor(dimensions.width * this.quality.aoResolution)),
       Math.max(1, Math.floor(dimensions.height * this.quality.aoResolution)),
     );
     this.container.dataset.renderQuality = JSON.stringify({
       ...JSON.parse(this.container.dataset.renderQuality!),
-      aoSamples: this.ao.enabled ? this.aoKernelSize : 0,
-      aoWidth: this.ao.width,
-      aoHeight: this.ao.height,
+      aoSamples: this.quality.aoSamples,
+      aoWidth: ao?.width ?? 0,
+      aoHeight: ao?.height ?? 0,
       shadows: this.renderer.shadowMap.enabled
         ? this.light.shadow.mapSize.x
         : 0,
-      depthOfField: this.bokeh.enabled ? this.quality.depthOfField : 0,
+      depthOfField: this.quality.depthOfField,
     });
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
   }
   private canBrowse() {
     return (
@@ -685,7 +704,6 @@ export class ArchiveScene {
       !this.targetDetail &&
       this.detail < 0.2 &&
       this.reveal >= 0.8 &&
-      this.loaded &&
       !this.container.closest("[inert]")
     );
   }
@@ -696,10 +714,13 @@ export class ArchiveScene {
     )
       return;
     this.hoverCell = cell ? { ...cell } : null;
+    if (!this.lightweight) this.invalidate();
     this.onHover?.(cell ? fileAtCell(cell) : null);
   }
   private pickCell(x: number, y: number) {
-    const r = this.renderer.domElement.getBoundingClientRect();
+    const r = this.container.getBoundingClientRect();
+    if (!this.rendered3D)
+      return this.preview.pick((x - r.left) / r.width, (y - r.top) / r.height);
     this.cursor.set(
       ((x - r.left) / r.width) * 2 - 1,
       (-(y - r.top) / r.height) * 2 + 1,
@@ -710,7 +731,7 @@ export class ArchiveScene {
       true,
     )[0];
     if (!hit) return null;
-    if (hit.instanceId !== undefined) return { ...this.cells[hit.instanceId] };
+    if (hit.instanceId !== undefined) return { ...this.visibleCells[hit.instanceId] };
     let object: THREE.Object3D | null = hit.object;
     while (object) {
       const copy = this.outgoing.find((o) => o.group === object);
@@ -728,7 +749,7 @@ export class ArchiveScene {
     this.model.updateMatrixWorld(true);
     this.camera.updateMatrixWorld(true);
     const center = this.model.localToWorld(new THREE.Vector3(0, 1.85, 0));
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.container.getBoundingClientRect();
     const project = (motion: THREE.Vector3) => {
       const from = center
         .clone()
@@ -782,7 +803,7 @@ export class ArchiveScene {
     this.archiveMomentum = null;
   }
   private bindPointer() {
-    const canvas = this.renderer.domElement;
+    const canvas = this.container;
     let activePointer: number | null = null;
     let previousX = 0,
       startX = 0,
@@ -801,17 +822,13 @@ export class ArchiveScene {
         this.archiveMomentum
       )
         return;
-      const r = canvas.getBoundingClientRect();
-      this.pointer.set(
-        (e.clientX - r.left) / r.width - 0.5,
-        (e.clientY - r.top) / r.height - 0.5,
-      );
       const cell = this.pickCell(e.clientX, e.clientY);
       this.setHover(cell);
       canvas.style.cursor = cell ? "pointer" : "grab";
     };
     const reset = () => {
       const id = activePointer;
+      if (id !== null) this.invalidate();
       activePointer = null;
       this.dragging = false;
       this.dragTrack = null;
@@ -841,7 +858,7 @@ export class ArchiveScene {
         startTrack = { lane: this.columnCamera.value, row: this.rail.value };
       }
       this.setHover(null);
-      this.lastInteraction = this.clock;
+      this.invalidate();
       canvas.style.cursor = "grabbing";
       this.dragTrack = {
         lane: startTrack.lane + this.archiveDrag.value.lane * COLUMN_SPACING,
@@ -905,6 +922,7 @@ export class ArchiveScene {
           0.8,
         );
         previousX = e.clientX;
+        this.invalidate();
       }
     });
     canvas.addEventListener("pointerup", (e) => {
@@ -945,7 +963,6 @@ export class ArchiveScene {
       }
     });
     canvas.addEventListener("pointerleave", () => {
-      this.pointer.set(0, 0);
       this.setHover(null);
     });
     canvas.addEventListener(
@@ -1007,9 +1024,18 @@ export class ArchiveScene {
     const elapsed = Math.max(0, time - this.last || 0.016);
     const dt = Math.min(elapsed, 0.05);
     this.last = time;
-    this.clock = time;
-    if (!this.loaded) return;
-    const blend = 1 - Math.exp(-dt * (this.reduced ? 35 : 2.8));
+    // A scanning SVG or the last few document redactions can still be
+    // animating over a static model. Only the glass reveal changes its pixels.
+    const overlayOnly = this.settled && !cinematic;
+    if (overlayOnly) {
+      if (!this.targetDetail || this.decryption.frame.phase === "clear") return false;
+      const previous = this.decryption.clarity;
+      this.decryption.update(dt, true, this.reduced);
+      if (this.decryption.clarity === previous) return true;
+    }
+    const snap = !cinematic && (this.fresh || this.reduced);
+    this.fresh = false;
+    const blend = snap ? 1 : 1 - Math.exp(-dt * 4.8);
     this.reveal = cinematic
       ? cinematic.reveal
       : THREE.MathUtils.lerp(this.reveal, this.targetReveal, blend);
@@ -1034,13 +1060,14 @@ export class ArchiveScene {
       momentum.motion.step(Math.min(Math.max(time - momentum.time, 0), 0.25));
       momentum.time = time;
       this.navigatePlane(momentum.motion.value);
-      this.lastInteraction = time;
     }
-    const hoverKey = !cinematic && this.hoverCell ? cellKey(this.hoverCell) : null;
+    const hoverKey = !this.lightweight && !cinematic && this.hoverCell ? cellKey(this.hoverCell) : null;
     if (hoverKey && !this.hoverLifts.has(hoverKey)) this.hoverLifts.set(hoverKey, 0);
+    let hovering = false;
     for (const [key, value] of this.hoverLifts) {
       const target = key === hoverKey ? 0.28 : 0;
       const next = cinematic ? 0 : this.reduced ? target : THREE.MathUtils.lerp(value, target, 1 - Math.exp(-dt * 14));
+      hovering ||= Math.abs(next - target) > .001;
       if (target === 0 && next < 0.0001) this.hoverLifts.delete(key);
       else this.hoverLifts.set(key, next);
     }
@@ -1048,12 +1075,19 @@ export class ArchiveScene {
     const chosen = this.cellPosition(this.selectedCell);
     const selectedRow = this.selectedCell.row;
     const selectedLane = this.selectedCell.lane;
-    damp(this.shoulder, selectedRow, this.reduced ? 35 : 5, dt);
-    damp(this.laneFocus, selectedLane, this.reduced ? 35 : 4, dt);
+    if (snap && !this.holdingArchive && !momentum) {
+      this.shoulder = { value: selectedRow, velocity: 0 };
+      this.laneFocus = { value: selectedLane, velocity: 0 };
+      this.columnCamera = { value: chosen.x, velocity: 0 };
+      this.rail = { value: -2.17 - chosen.z, velocity: 0 };
+      this.lift = { value: this.targetDetail ? INSPECTION_LIFT : .4 * this.targetReveal, velocity: 0 };
+    }
+    damp(this.shoulder, selectedRow, this.lightweight ? 10 : 5, dt);
+    damp(this.laneFocus, selectedLane, this.lightweight ? 9 : 4, dt);
     // A held or freely coasting plane owns both tracks; selection cannot pull it.
     if (!this.holdingArchive && !momentum) {
-      damp(this.columnCamera, chosen.x, this.reduced ? 35 : 3.7, dt);
-      damp(this.rail, cinematic ? 0 : -2.17 - chosen.z, this.reduced ? 35 : 3.7, dt);
+      damp(this.columnCamera, chosen.x, this.lightweight ? 10 : 3.7, dt);
+      damp(this.rail, cinematic ? 0 : -2.17 - chosen.z, this.lightweight ? 10 : 3.7, dt);
     }
     if (momentum) {
       this.columnCamera.value = this.trackPosition("lane", momentum.motion.lane.value);
@@ -1094,28 +1128,13 @@ export class ArchiveScene {
         (this.cells[i].row - 15.5) * ROW_SPACING,
       );
     }
-    this.pulses = this.pulses.filter((p) => time - p.time < 3.2);
+    const speed = this.lightweight ? 2.8 : 1;
+    this.pulses = this.pulses.filter(p => !this.reduced && (time - p.time) * speed < 3.2);
     const aligningCopy = this.outgoing.some((o) => o.returnY !== null);
-    const idle =
-      !cinematic &&
-      !this.reduced &&
-      this.targetReveal > 0 &&
-      !this.targetDetail &&
-      this.detail < 0.01 &&
-      this.returnY === null &&
-      !aligningCopy &&
-      time - this.lastInteraction > 2.5;
-    this.idleGain = cinematic
-      ? 0
-      : THREE.MathUtils.lerp(
-          this.idleGain,
-          idle ? 1 : 0,
-          1 - Math.exp(-dt * (idle ? 0.8 : 4)),
-        );
     this.pulseGain = THREE.MathUtils.lerp(
       this.pulseGain,
       this.targetDetail || this.returnY !== null || aligningCopy ? 0 : 1,
-      1 - Math.exp(-dt * 8),
+      snap ? 1 : 1 - Math.exp(-dt * 8),
     );
     const field = (row: number, lane: number) => {
       if (cinematic)
@@ -1126,24 +1145,14 @@ export class ArchiveScene {
           this.shoulder.value,
           this.laneFocus.value,
         );
-      let height =
-        archiveWave(
-          row + this.coordinateOrigin.row,
-          lane + this.coordinateOrigin.lane,
-          this.scanTime,
-        ) *
-          this.scanBlend +
-        idleWave(
-          row + this.coordinateOrigin.row,
-          lane + this.coordinateOrigin.lane,
-          time,
-        ) *
-          this.idleGain;
+      let height = this.scanBlend > .001
+        ? archiveWave(row + this.coordinateOrigin.row, lane + this.coordinateOrigin.lane, this.scanTime) * this.scanBlend
+        : 0;
       if (!cinematic && !this.reduced) {
         let ripple = 0;
         for (const p of this.pulses) {
           const distance = Math.hypot(row - p.row, (lane - p.lane) * 2.2);
-          const age = time - p.time;
+          const age = (time - p.time) * speed;
           ripple +=
             this.selectionPulse(distance, age) *
             (this.deferSelectionPulse ? rippleEnvelope(distance, age) : 1);
@@ -1182,7 +1191,7 @@ export class ArchiveScene {
                 !this.targetDetail &&
                 this.lift.value < 0.4
               ? 7.6
-              : 4.2,
+              : this.lightweight ? 8 : 4.2,
           dt,
         );
       }
@@ -1196,10 +1205,12 @@ export class ArchiveScene {
       ? cinematic.zoom
       : THREE.MathUtils.lerp(this.detail, cameraTarget, blend);
     const detail = this.detail;
-    this.decryption.update(dt, detail > .78 && this.lift.value > 3.3, this.reduced,
+    if (!overlayOnly) this.decryption.update(dt, detail > .78 && this.lift.value > 3.3, this.reduced,
       cinematic ? shot + 5 : undefined);
-    this.appearance.apply(this.model, ease(this.lift.value / 0.4));
-    this.appearance.setClarity(this.model, this.decryption.clarity);
+    if (this.loaded && (this.rendered3D || this.targetDetail || !this.lightweight || cinematic)) {
+      this.appearance.apply(this.model, ease(this.lift.value / 0.4));
+      this.appearance.setClarity(this.model, this.decryption.clarity);
+    }
     // Reference 26.92–27.76: the array travels horizontally into a white field.
     const entry = cinematic ? ease((shot - 21.9) / 0.86) : this.reveal;
     const entranceTime = THREE.MathUtils.clamp((shot - 21.92) / 0.75, 0, 1);
@@ -1257,30 +1268,6 @@ export class ArchiveScene {
         this.pendingPulse = null;
       }
     }
-    // Resolve returning copies before restoring their array instances, avoiding
-    // a missing file for one frame at the ownership handoff.
-    const hidden = new Set(this.outgoing.map((o) => cellKey(o.cell)));
-    hidden.add(cellKey(this.selectedCell));
-    for (let i = 0; i < this.positions.length; i++) {
-      const p = this.positions[i];
-      const { row, lane } = this.cells[i];
-      const slope = field(row + 0.5, lane) - field(row - 0.5, lane);
-      this.dummy.position.set(
-        p.x - trackX,
-        p.y + field(row, lane) + hoverLift(this.cells[i]),
-        p.z + entryZ + this.rail.value,
-      );
-      this.dummy.rotation.set(slope * 0.024 * (1 - detail), 0, 0);
-      this.dummy.scale.setScalar(
-        hidden.has(cellKey(this.cells[i])) ||
-          ((cinematic || !this.looping) && i >= 160)
-          ? 0
-          : 1,
-      );
-      this.dummy.updateMatrix();
-      for (const inst of this.instances) inst.setMatrixAt(i, this.dummy.matrix);
-    }
-    for (const inst of this.instances) inst.instanceMatrix.needsUpdate = true;
     this.model.position.set(
       chosen.x - trackX,
       chosen.y + field(selectedRow, selectedLane) + this.lift.value + hoverLift(this.selectedCell),
@@ -1432,21 +1419,15 @@ export class ArchiveScene {
     const cameraPosition = cameraAim
       .clone()
       .addScaledVector(viewDirection, distance);
-    if (!cinematic && !this.reduced) {
-      cameraPosition.x += this.pointer.x * 0.12;
-      cameraPosition.y -= this.pointer.y * 0.12;
-    }
-    const cameraBlend = cinematic ? 1 : 1 - Math.exp(-dt * 5);
+    const cameraBlend = cinematic || snap || (this.lightweight && !this.rendered3D && !this.targetDetail)
+      ? 1 : 1 - Math.exp(-dt * 8);
     this.camera.position.lerp(cameraPosition, cameraBlend);
     this.cameraAim.lerp(cameraAim, cameraBlend);
     this.camera.lookAt(this.cameraAim);
-    this.camera.fov = THREE.MathUtils.lerp(
-      this.camera.fov,
-      THREE.MathUtils.radToDeg(
-        2 * Math.atan((cinematic ? THREE.MathUtils.lerp(span, 5.9, detail) : framing.span) / (2 * distance)),
-      ),
-      cameraBlend,
+    const targetFov = THREE.MathUtils.radToDeg(
+      2 * Math.atan((cinematic ? THREE.MathUtils.lerp(span, 5.9, detail) : framing.span) / (2 * distance)),
     );
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, cameraBlend);
     const fog = this.scene.fog as THREE.Fog;
     // The camera position is damped after its target distance changes. Anchor
     // fog to the rendered camera, or entry puts the array behind the far plane
@@ -1484,21 +1465,90 @@ export class ArchiveScene {
           : this.targetDetail
             ? "lifting"
             : "preview";
-    const focalPoint = this.model.position
-      .clone()
-      .add(new THREE.Vector3(0, 2, 0))
-      .applyMatrix4(this.camera.matrixWorldInverse);
-    const bokehUniforms = this.bokeh.uniforms as Record<
-      string,
-      { value: number }
-    >;
-    bokehUniforms.focus.value = -focalPoint.z;
-    bokehUniforms.aperture.value =
-      (THREE.MathUtils.lerp(0.0003, 0.0008, detail) *
-        this.quality.depthOfField) /
-      100;
-    this.renderer.info.reset();
-    this.composer.render();
+    const webgl = this.loaded && (!this.lightweight || !!cinematic || !!this.targetDetail ||
+      detail > .002 || this.returnY !== null || this.outgoing.length > 0 ||
+      (this.rendered3D && this.camera.position.distanceToSquared(cameraPosition) > .01));
+    const nextCanvas = webgl ? this.renderer.domElement : this.preview.canvas;
+    if (nextCanvas !== this.activeCanvas) {
+      this.activeCanvas.replaceWith(nextCanvas);
+      this.activeCanvas = nextCanvas;
+    }
+    this.rendered3D = webgl;
+    this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projection);
+    this.preview.clear();
+    this.visibleCells.length = 0;
+    const hidden = new Set(this.outgoing.map(o => cellKey(o.cell)));
+    const halfSpan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    for (let i = 0; i < this.positions.length; i++) {
+      if ((cinematic || !this.looping) && i >= 160) break;
+      const cell = this.cells[i];
+      const active = sameCell(cell, this.selectedCell);
+      if (webgl && (active || (hidden.size && hidden.has(cellKey(cell))))) continue;
+      const p = this.positions[i];
+      const x = p.x - trackX, z = p.z + entryZ + this.rail.value;
+      const y = active ? this.model.position.y : p.y + field(cell.row, cell.lane) + hoverLift(cell);
+      if (!webgl) {
+        this.anchor.set(x - 2.5, y + 3.7, z + .21).applyMatrix4(this.camera.matrixWorldInverse);
+        const depth = -this.anchor.z;
+        this.anchor.applyMatrix4(this.camera.projectionMatrix);
+        this.preview.add(cell, this.anchor.x, this.anchor.y, 2 * depth * halfSpan, depth - renderedDistance);
+        continue;
+      }
+      // Compact the instance buffer. Zero-scale instances still execute every
+      // vertex shader, including the shadow and transmission passes.
+      this.bounds.min.set(x - 2.55, y - .05, z - .5);
+      this.bounds.max.set(x + 2.55, y + 3.8, z + .5);
+      if (!this.frustum.intersectsBox(this.bounds)) continue;
+      const slope = field(cell.row + .5, cell.lane) - field(cell.row - .5, cell.lane);
+      this.dummy.position.set(x, y, z);
+      this.dummy.rotation.set(slope * .024 * (1 - detail), 0, 0);
+      this.dummy.updateMatrix();
+      for (const inst of this.instances) inst.setMatrixAt(this.visibleCells.length, this.dummy.matrix);
+      this.visibleCells.push(cell);
+    }
+    if (webgl) {
+      for (const inst of this.instances) {
+        inst.count = this.visibleCells.length;
+        inst.instanceMatrix.needsUpdate = true;
+        inst.boundingSphere = null;
+      }
+      const bokeh = this.pipeline?.bokeh;
+      if (bokeh) {
+        const focus = this.anchor.copy(this.model.position);
+        focus.y += 2;
+        focus.applyMatrix4(this.camera.matrixWorldInverse);
+        const uniforms = bokeh.uniforms as Record<"focus" | "aperture", { value: number }>;
+        uniforms.focus.value = -focus.z;
+        uniforms.aperture.value =
+          THREE.MathUtils.lerp(.0003, .0008, detail) * this.quality.depthOfField / 100;
+      }
+      this.renderer.info.reset();
+      if (this.pipeline) this.pipeline.composer.render();
+      else this.renderer.render(this.scene, this.camera);
+    } else {
+      const count = this.preview.draw(this.selectedCell, this.labelCanvas);
+      if (import.meta.env.DEV) this.container.dataset.tiles = String(count);
+    }
+    if (import.meta.env.DEV) {
+      this.container.dataset.frames = String(++this.renderedFrames);
+      this.container.dataset.triangles = String(webgl ? this.renderer.info.render.triangles : 0);
+      this.container.dataset.calls = String(webgl ? this.renderer.info.render.calls : 0);
+    }
+    const moving = (spring: { value: number; velocity: number }, goal: number) =>
+      Math.abs(spring.value - goal) > .001 || Math.abs(spring.velocity) > .008;
+    const inMotion = !!cinematic || !!this.archiveMomentum || hovering || this.returnY !== null ||
+      this.outgoing.length > 0 || this.pulses.length > 0 || !!this.pendingPulse ||
+      (!this.holdingArchive && (moving(this.columnCamera, chosen.x) || moving(this.rail, -2.17 - chosen.z))) ||
+      moving(this.shoulder, selectedRow) || moving(this.laneFocus, selectedLane) ||
+      moving(this.lift, this.targetDetail ? INSPECTION_LIFT : .4 * this.targetReveal) ||
+      Math.abs(this.reveal - this.targetReveal) > .0001 || Math.abs(this.rotation - this.targetRotation) > .0005 ||
+      Math.abs(detail - this.targetDetail) > .0005 || Math.abs(this.camera.fov - targetFov) > .0005 ||
+      this.camera.position.distanceToSquared(cameraPosition) > .00001 ||
+      this.cameraAim.distanceToSquared(cameraAim) > .000001 ||
+      (!this.targetDetail && this.decryption.clarity > 0);
+    this.settled = !inMotion;
+    return inMotion || (!!this.targetDetail && this.decryption.frame.phase !== "clear");
   }
   projectCard(x: number, y: number) {
     this.model.updateMatrixWorld(true);
@@ -1508,7 +1558,10 @@ export class ArchiveScene {
     return [(p.x + 1) * this.container.clientWidth / 2, (1 - p.y) * this.container.clientHeight / 2];
   }
   get decryptionFrame() { return this.decryption.frame; }
-  finishDecryption() { this.decryption.finish(); }
+  finishDecryption() {
+    this.decryption.finish();
+    this.invalidate();
+  }
   get detailVisibility() {
     return ease((this.detail - 0.25) / 0.55);
   }
@@ -1534,8 +1587,8 @@ export class ArchiveScene {
         .map((v) => Math.round(v * 10000) / 10000),
       fieldOfView: this.camera.fov,
       loaded: this.loaded,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
+      drawCalls: this.rendered3D ? this.renderer.info.render.calls : 0,
+      triangles: this.rendered3D ? this.renderer.info.render.triangles : 0,
       archiveCount: this.positions.length,
       returningFiles: this.outgoing.length,
       selectionPhase: this.pendingPulse
@@ -1576,7 +1629,6 @@ export class ArchiveScene {
       extraction: Math.round(this.lift.value * 1000) / 1000,
       appearance: Math.round(ease(this.lift.value / 0.4) * 1000) / 1000,
       cameraDetail: Math.round(this.detail * 1000) / 1000,
-      idleGain: this.idleGain,
       cameraDistance: this.camera.position.distanceTo(this.cameraAim),
       cameraNear: this.camera.near,
       cameraFar: this.camera.far,

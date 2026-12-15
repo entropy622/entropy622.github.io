@@ -29,7 +29,7 @@ export class ModelViewer {
   readonly root: HTMLElement;
   private canvasHost: HTMLElement;
   private renderer: THREE.WebGLRenderer;
-  private pipeline: ReturnType<typeof createViewerPipeline>;
+  private pipeline?: ReturnType<typeof createViewerPipeline>;
   private quality = normalizeQuality(undefined);
   private appliedQuality = "";
   private scene = new THREE.Scene();
@@ -64,6 +64,7 @@ export class ModelViewer {
     private onSound: (
       sound: "explode" | "assemble" | "tick",
     ) => void = () => {},
+    private requestFrame: () => void = () => {},
   ) {
     this.onClose = onClose;
     this.root = document.createElement("section");
@@ -93,7 +94,7 @@ export class ModelViewer {
     this.canvasHost = this.root.querySelector(".viewer-canvas")!;
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -115,12 +116,6 @@ export class ModelViewer {
       this.renderer.domElement,
     );
     this.controls.enableDamping = false;
-    this.pipeline = createViewerPipeline(
-      this.renderer,
-      this.scene,
-      this.camera,
-    );
-    this.pipeline.smaa.enabled = false;
     this.controls.rotateSpeed = 0.65;
     this.controls.zoomSpeed = 0.7;
     this.controls.panSpeed = 0.7;
@@ -133,6 +128,7 @@ export class ModelViewer {
     this.controls.enabled = false;
     this.controls.update();
     this.cameraMotion.snap(this.controlCamera, this.controls.target);
+    this.controls.addEventListener("change", this.requestFrame);
     this.controls.addEventListener("start", () => this.interruptReset());
     this.root.addEventListener("click", (event) => {
       if (this.closing) return;
@@ -215,6 +211,18 @@ export class ModelViewer {
         source.dispose();
         return;
       }
+      // Compile before taking ownership so closing during loading cannot
+      // dispose a material that the renderer is still checking.
+      try {
+        await this.renderer.compileAsync(source.model, this.camera, this.scene);
+      } catch (error) {
+        source.dispose();
+        throw error;
+      }
+      if (!this.isOpen || this.closing || ticket !== this.request) {
+        source.dispose();
+        return;
+      }
       this.source = source;
       for (const part of PARTS) {
         const group = new THREE.Group();
@@ -235,8 +243,7 @@ export class ModelViewer {
       this.setButtonsDisabled(false);
       this.setExploded(false);
       this.setStatus("已组装");
-      // Render before revealing the canvas so a new model never flashes in.
-      this.update(this.lastTime);
+      this.requestFrame();
       if (!this.reduced)
         this.transitions.push(
           this.canvasHost.animate(
@@ -370,6 +377,7 @@ export class ModelViewer {
     }
   }
   private setSurface(clear: boolean) {
+    this.requestFrame();
     this.targetClarity = clear ? 1 : 0;
     this.root.dataset.surface = clear ? "clear" : "frosted";
     this.root.querySelector('[data-viewer="clear"]')!.setAttribute("aria-pressed", String(clear));
@@ -377,6 +385,7 @@ export class ModelViewer {
     if (this.reduced) this.clarity = { value: this.targetClarity, velocity: 0 };
   }
   private setExploded(value: boolean) {
+    this.requestFrame();
     this.targetSpread = value ? 1 : 0;
     this.root.dataset.exploded = String(value);
     this.root
@@ -397,6 +406,7 @@ export class ModelViewer {
     }
   }
   private resetView(animated = true) {
+    this.requestFrame();
     this.controls.enabled = false;
     this.controls.enableDamping = false;
     this.controls.update();
@@ -502,18 +512,20 @@ export class ModelViewer {
     if (this.appliedQuality === key) return;
     this.appliedQuality = key;
     this.quality = normalizeQuality(quality);
-    this.pipeline.smaa.enabled = this.quality.antialias === "smaa";
+    if (this.quality.antialias === "smaa")
+      this.pipeline ??= createViewerPipeline(this.renderer, this.scene, this.camera);
     applyTextureQuality(this.scene, this.renderer, this.quality);
     this.resize();
   }
 
   resize() {
     if (!this.isOpen) return;
+    this.requestFrame();
     const width = this.canvasHost.clientWidth,
       height = this.canvasHost.clientHeight;
     resizeQuality(
       this.renderer,
-      this.pipeline.composer,
+      this.pipeline?.composer,
       this.canvasHost,
       this.quality,
     );
@@ -529,7 +541,7 @@ export class ModelViewer {
   }
 
   update(time: number) {
-    if (!this.isOpen) return;
+    if (!this.isOpen || !this.source) return false;
     const dt = Math.min(this.lastTime ? time - this.lastTime : 1 / 60, 0.05);
     this.lastTime = time;
     if (this.source) {
@@ -570,9 +582,9 @@ export class ModelViewer {
     const objectDistance = this.camera.position.length();
     fog.near = Math.max(0, objectDistance - 1);
     fog.far = objectDistance + 12;
-    if (this.quality.antialias === "smaa") this.pipeline.composer.render();
+    if (this.quality.antialias === "smaa") this.pipeline!.composer.render();
     else this.renderer.render(this.scene, this.camera);
-    this.root.dataset.stats = JSON.stringify({
+    if (import.meta.env.DEV) this.root.dataset.stats = JSON.stringify({
       ready: Boolean(this.source),
       clarity: this.clarity.value,
       targetClarity: this.targetClarity,
@@ -594,5 +606,8 @@ export class ModelViewer {
         meshes: group.children.length,
       })),
     });
+    return this.spread.value !== this.targetSpread || this.clarity.value !== this.targetClarity ||
+      this.cameraMotion.resetting || this.camera.position.distanceToSquared(this.controlCamera.position) > 1e-7 ||
+      this.cameraMotion.focus.distanceToSquared(this.controls.target) > 1e-7;
   }
 }

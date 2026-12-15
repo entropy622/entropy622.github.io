@@ -23,105 +23,100 @@ const toc = generateToc(headings)
 </toc-heading>
 
 <script>
-  // This script tag is useful only if you want to display the TOC alongside the blog post...
-  // ... and highlight the section that the user is currently reading through.
-  // Feel free to remove this tag if you don't need this type of functionality.
-
-  interface TOCLink {
-    element: HTMLAnchorElement
-    progressBar: HTMLElement
-    slug: string
-  }
-
-  interface HeadingProgress {
-    inView: boolean
-    progress: number
-  }
-
   class TOC extends HTMLElement {
-    headings: HTMLElement[] = []
-    tocLinks: TOCLink[] = []
-    headingProgress: Record<string, HeadingProgress> = {}
-
-    constructor() {
-      super()
-      // Initialize the headings and tocLinks
-      this.headings = Array.from(
-        document.querySelectorAll(
-          'article h1, article h2, article h3, article h4, article h5, article h6'
-        )
-      )
-      this.tocLinks = Array.from(this.querySelectorAll('a[href^="#"]')).map((link) => ({
-        element: link as HTMLAnchorElement,
-        progressBar: link.previousElementSibling as HTMLElement,
-        slug: (link.getAttribute('href') || '').substring(1)
-      }))
-    }
-
-    updatePositionAndStyle = () => {
-      const windowHeight = window.innerHeight
-      const pageOffset =
-        window.scrollY - ((document.querySelector('#content') as HTMLElement)?.offsetTop || 0)
-      const postOffset =
-        ((document.querySelector('#content') as HTMLElement)?.offsetHeight || 0) + 127
-
-      this.headings.forEach((el, index) => {
-        const nextHeadingTop = this.headings[index + 1]?.offsetTop || postOffset
-        const range = [el.offsetTop - pageOffset, nextHeadingTop - pageOffset - el.offsetHeight]
-        const progress = (windowHeight - range[0]) / (range[1] - range[0])
-
-        this.headingProgress[el.id] = {
-          inView: range[0] < windowHeight && range[1] > 0,
-          progress: Math.max(0, Math.min(1, progress))
-        }
-      })
-
-      this.tocLinks.forEach(({ element: el, progressBar: bar, slug }, i) => {
-        const { inView, progress } = this.headingProgress[slug]
-        if (this.headingProgress[slug]) {
-          el.classList.toggle('highlight', inView)
-          el.classList.toggle('highlight-bg-translucent', inView)
-          el.classList.toggle(
-            'rounded-t-2xl',
-            inView && (i === 0 || !this.headingProgress[this.tocLinks[i - 1]?.slug].inView)
-          )
-          el.classList.toggle(
-            'rounded-b-2xl',
-            inView &&
-              (i === this.tocLinks.length - 1 ||
-                !this.headingProgress[this.tocLinks[i + 1]?.slug].inView)
-          )
-          bar.classList.toggle('is-read', !inView && progress === 1)
-          bar.classList.toggle('highlight-bg', inView)
-          bar.style.setProperty('height', `${progress * 90}%`)
-        }
-      })
-    }
+    private headings: {
+      node: HTMLElement
+      link: HTMLAnchorElement
+      bar: HTMLElement
+      start: number
+      end: number
+      visible: boolean
+      progress: number
+      read: boolean
+    }[] = []
+    private observer = new ResizeObserver(() => this.measure())
+    private frame = 0
+    private dirty = true
 
     connectedCallback() {
-      // Smooth scroll
-      this.tocLinks.forEach((link) => {
-        link.element.addEventListener('click', (e) => {
-          e.preventDefault()
-          // Push the history to add the hash at the end of the URL
-          const directHeading = this.headings.find((heading) => heading.id === link.slug)
-          if (directHeading) {
-            // Push the history to add the hash at the end of the URL
-            history.pushState(
-              null,
-              directHeading.textContent || '',
-              link.element.getAttribute('href')
-            )
-            directHeading.scrollIntoView({ behavior: 'smooth' })
-          } else {
-            console.warn(`No heading found for slug: ${link.slug}`)
-          }
-        })
+      this.headings = Array.from(this.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')).flatMap(link => {
+        const node = document.getElementById(link.getAttribute('href')!.slice(1))
+        const bar = link.previousElementSibling
+        if (!node || !(bar instanceof HTMLElement)) return []
+        return [{ node, link, bar, start: 0, end: 0, visible: false, progress: -1, read: false }]
       })
+      this.observer.observe(document.querySelector('article') ?? document.body)
+      this.observer.observe(document.body)
+      this.addEventListener('click', this.navigate)
+      window.addEventListener('scroll', this.queue, { passive: true })
+      window.addEventListener('resize', this.measure)
+      document.fonts.addEventListener('loadingdone', this.measure)
+      this.measure()
+    }
 
-      // Initial first and listen to scroll event
-      setInterval(this.updatePositionAndStyle, 100)
-      window.addEventListener('scroll', this.updatePositionAndStyle)
+    disconnectedCallback() {
+      this.observer.disconnect()
+      this.removeEventListener('click', this.navigate)
+      window.removeEventListener('scroll', this.queue)
+      window.removeEventListener('resize', this.measure)
+      document.fonts.removeEventListener('loadingdone', this.measure)
+      cancelAnimationFrame(this.frame)
+      this.frame = 0
+    }
+
+    private navigate = (event: MouseEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const link = (event.target as Element).closest('a')
+      const heading = this.headings.find(item => item.link === link)
+      if (!heading) return
+      event.preventDefault()
+      history.pushState(null, '', heading.link.hash)
+      heading.node.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    }
+
+    private measure = () => {
+      this.dirty = true
+      this.queue()
+    }
+    private queue = () => {
+      if (!this.frame) this.frame = requestAnimationFrame(this.update)
+    }
+
+    private update = () => {
+      this.frame = 0
+      const top = window.scrollY
+      const bottom = top + window.innerHeight
+      // Read layout only after reflow. Scrolling only compares cached offsets.
+      if (this.dirty) {
+        this.dirty = false
+        const article = document.querySelector('#content') ?? document.querySelector('article') ?? document.body
+        let end = article.getBoundingClientRect().bottom + top
+        for (let i = this.headings.length - 1; i >= 0; i--) {
+          const item = this.headings[i]
+          item.start = item.node.getBoundingClientRect().top + top
+          item.end = Math.max(item.start + 1, end)
+          end = item.start
+        }
+      }
+      for (const item of this.headings) {
+        const visible = item.start < bottom && item.end > top
+        const progress = Math.min(1, Math.max(0, (bottom - item.start) / (item.end - item.start)))
+        if (visible !== item.visible) {
+          item.link.classList.toggle('highlight', visible)
+          item.link.classList.toggle('highlight-bg-translucent', visible)
+          item.bar.classList.toggle('highlight-bg', visible)
+          item.visible = visible
+        }
+        if (progress !== item.progress) {
+          item.bar.style.transform = `scaleY(${progress})`
+          item.progress = progress
+        }
+        const read = !visible && progress === 1
+        if (read !== item.read) {
+          item.bar.classList.toggle('is-read', read)
+          item.read = read
+        }
+      }
     }
   }
 
@@ -129,6 +124,11 @@ const toc = generateToc(headings)
 </script>
 
 <style>
+  toc-heading :global(li span) {
+    height: 90%;
+    transform: scaleY(0);
+    transform-origin: top;
+  }
   toc-heading :global(.toc-item) {
     display: flow-root;
   }
