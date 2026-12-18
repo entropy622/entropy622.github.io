@@ -73,3 +73,99 @@ const primaryColor = data.heroImage?.color ?? 'hsl(var(--primary) / var(--un-tex
 </PageLayout>
 
 {config.integ.mediumZoom.enable && <MediumZoom />}
+
+<script>
+  const blocks = Array.from(document.querySelectorAll<HTMLElement>('#content [data-language="mermaid"]'))
+  if (blocks.length > 0) {
+    const sources = blocks.map((el) => {
+      const code = el.querySelector('code')
+      return code ? code.textContent?.trim() ?? '' : ''
+    })
+    const containers = blocks.map((el) => {
+      const box = document.createElement('div')
+      box.className = 'mermaid-diagram'
+      return { el, box, mounted: false }
+    })
+
+    const loadMermaid = async () => {
+      const urls = [
+        'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs',
+        'https://unpkg.com/mermaid@11/dist/mermaid.esm.min.mjs'
+      ]
+      for (const url of urls) {
+        try {
+          const mod = await import(/* @vite-ignore */ url)
+          return mod.default
+        } catch {
+          // try fallback CDN
+        }
+      }
+      return null
+    }
+
+    const renderAll = async (mermaid: any) => {
+      const isDark = document.documentElement.classList.contains('dark')
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'loose',
+        theme: 'base',
+        themeVariables: isDark
+          ? {
+              darkMode: true,
+              background: 'transparent',
+              primaryColor: '#1f2937',
+              primaryTextColor: '#e5e7eb',
+              primaryBorderColor: '#64748b',
+              lineColor: '#94a3b8',
+              secondaryColor: '#111827',
+              tertiaryColor: '#1e293b',
+              fontFamily: 'var(--rl-sans, system-ui, sans-serif)',
+              fontSize: '14px'
+            }
+          : {
+              darkMode: false,
+              background: 'transparent',
+              primaryColor: '#f8fafc',
+              primaryTextColor: '#0f172a',
+              primaryBorderColor: '#475569',
+              lineColor: '#64748b',
+              secondaryColor: '#f1f5f9',
+              tertiaryColor: '#ffffff',
+              fontFamily: 'var(--rl-sans, system-ui, sans-serif)',
+              fontSize: '14px'
+            }
+      })
+
+      for (let i = 0; i < containers.length; i++) {
+        const src = sources[i]
+        if (!src) continue
+        try {
+          const id = `mermaid-svg-${i}-${Date.now()}`
+          const { svg } = await mermaid.render(id, src)
+          const item = containers[i]
+          item.box.innerHTML = svg
+          if (!item.mounted) {
+            item.el.replaceWith(item.box)
+            item.mounted = true
+          }
+        } catch {
+          // keep fallback code block on parse error
+        }
+      }
+    }
+
+    loadMermaid().then((mermaid) => {
+      if (!mermaid) return
+      renderAll(mermaid)
+      let lastDark = document.documentElement.classList.contains('dark')
+      const observer = new MutationObserver(() => {
+        const nowDark = document.documentElement.classList.contains('dark')
+        if (nowDark !== lastDark) {
+          lastDark = nowDark
+          renderAll(mermaid)
+        }
+      })
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    })
+  }
+</script>

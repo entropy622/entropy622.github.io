@@ -85,3 +85,18 @@
     background: transparent;
   }
 }
+
+.prose .mermaid-diagram {
+  margin: 1.5rem 0;
+  padding: 1.1rem;
+  border: 1px solid var(--rl-line-strong);
+  border-radius: 0;
+  background: hsl(var(--card) / 0.65);
+  overflow-x: auto;
+  text-align: center;
+}
+.prose .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
